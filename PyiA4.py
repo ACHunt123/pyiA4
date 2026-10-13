@@ -169,17 +169,20 @@ class iA4Decomposition():
             print('computing iA4 decomposition')
             # Load in fitting data
             if self.distribution=='Bose':
-                self.Fx = self.Rg + 0j        
+                self.Fx = self.Rg + 0j   
+                self.weights = support*self.J_func(support)
+
             elif self.distribution=='Fermi':
                 self.Fx = self.Fp + 0j    
+                self.weights = support*self.J_func(support) #not sure what this should exactly be yet....
+
             else:
                raise ValueError( f"Unknown distribution '{self.distribution}'. "
                                 "Expected 'Bose' or 'Fermi'.")
                                             
             # Compute residues and poles (complex)
             support = self.support+ 0j    
-            weights = support*self.J_func(support)
-            r=WeightedAAA(support**2, self.Fx, mmax=self.K+1,rtol=0,weights=weights)
+            r=WeightedAAA(support**2, self.Fx, mmax=self.K+1,rtol=0,weights=self.weights)
             self.pol,self.res,original_fit=r.poles(),r.residues(),r(support**2)
 
             # Project onto the correct poles
@@ -201,15 +204,14 @@ class iA4Decomposition():
             fit_A4 = phi @ k_n
 
             ### Do weighted varpro to optimize instead (iA4)
-            refiner = weightedVarPro(support=support, F=self.Fx , weights=weights)
+            refiner = weightedVarPro(support=support, F=self.Fx , weights=self.weights)
             self.eta_tilde_n, self.k_tilde_n, residual = refiner.fit(self.eta_n)
             fit_iA4 = self.k_tilde_n[0] + sum(self.k_tilde_n[n + 1] / (support**2 + self.eta_tilde_n[n] ** 2) for n in range(len(self.eta_tilde_n)))
 
-            # Compute weighted sqrd errors 
-            wJw = support*self.J_func(support)
-            self.error_AAA = np.sum(np.abs((self.Fx - original_fit)*wJw)**2)
-            self.error_A4 = np.sum(np.abs((self.Fx - fit_A4)*wJw)**2)
-            self.error_iA4 = np.sum(np.abs((self.Fx - fit_iA4)*wJw)**2)
+            # Compute Weighted sqrd errors 
+            self.error_AAA = np.sum(np.abs((self.Fx - original_fit)*self.weights)**2)
+            self.error_A4 = np.sum(np.abs((self.Fx - fit_A4)*self.weights)**2)
+            self.error_iA4 = np.sum(np.abs((self.Fx - fit_iA4)*self.weights)**2)
             print(f'Error from original AAA approximant: {self.error_AAA:.2e}')
             print(f'Error from A4: {self.error_A4:.2e}')
             print(f'Error from iA4: {self.error_iA4:.2e}')
