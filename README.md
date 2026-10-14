@@ -1,8 +1,8 @@
-# PyA4: Python implementation of A4 and related spectral decomposition methods
+# PyA4: Python implementation of iA4 spectral decomposition methods
 
-A Python implementation of the **A4 rational decomposition** for thermal quantum statistics, designed to efficiently approximate Bose and Fermi functions.
+A Python implementation of the **Improved A4 rational decomposition** for thermal quantum statistics, designed to efficiently approximate Bose and Fermi functions.
 
-This code decomposes thermal functions into a **small number of exponential terms**, enabling faster and more stable numerical simulations (e.g., for HEOM).
+This code decomposes thermal functions into a **very small number of exponential terms**, enabling faster and more stable numerical simulations (e.g., for HEOM).
 
 ---
 
@@ -36,15 +36,6 @@ where the coefficients $(k_n, \eta_n)$ are obtained via rational approximation.
 ## Features
 
 * Supports **Bose** and **Fermi** thermal distributions.
-* **Multiple rational decomposition backends:**
-    * `AAA` (adaptive Antoulas–Anderson) **[WORKS BEST]**
-    * `ESPRIT_FT` (the ESPRIT algorithm, transformed to time domain) *[LESS GOOD]*
-    * `AAA_BT` (balanced truncation variant) *[WORK IN PROGRESS]*
-* **Flexible frequency support grids:**
-    * Uniform **[WORKS BEST]**
-    * Logarithmic
-    * Arctanh
-    * Quadrature-based
 * Automatic pole selection for fixed $K$.
 * Optional plotting for diagnostics.
 
@@ -53,28 +44,29 @@ where the coefficients $(k_n, \eta_n)$ are obtained via rational approximation.
 ## Repository Structure
 
 ```text
-├── A4Decomposition.py   # Main implementation
-├── decompositions.py    # AAA / ESPRIT / AAA_BT routines
-├── A4BCF.py             # Bath correlation function [WORK IN PROGRESS]
-└── README.md            # Project documentation
+├── Bose_BCF.py          # Calculation of Bose BCF for arbitrary J(w)
+├── Fermi_BCF.py         # Calculation of Fermi BCF for real J(w)
+├── example.py           # Example usage
+├── PyiA4.py             # Improved A4 method (results can be inserted into Bose/Fermi_BCF.py as shown in their __main__'s)
+├── README.md            # Project documentation
+├── utils                # Contains weighted AAA and VarPro and other stuff
+└── tests                # Tests (not setup yet)
 ```
 
 ## Basic Usage
 
-Create an `A4Decomposition` object by specifying the inverse temperature, Planck constant, number of poles, and distribution type. Then call `compute()` to obtain the A4 coefficients.
+Create an `A4Decomposition` object by specifying the inverse temperature, number of poles, and spectral density function (hbar is set to 1). Then call `compute()` to obtain the A4 coefficients.
 
 Then compute the decomposition, and plot if neccessary
 
 ```python
 from PyA4 import A4Decomposition
+def j_drude(omega, lam=1.0, gam=1.0): return 2.0 * lam * (gam * omega) / (omega**2 + gam**2)
+iA4=iA4Decomposition(beta=1000,
+                          J_func=j_drude,
+                          K=7,
+                          distribution='Fermi',
+                          N_support=10000)
 
-A4 = A4Decomposition(
-    beta=100,
-    K=10,
-    distribution="Bose",
-    rational_decomposition_type="AAA",
-    N_support=10000
-)
-
-eta_n, k_n = A4.compute(doplot=True)
+eta_n, k_n = iA4.compute(doplot=True)
 
