@@ -1,4 +1,4 @@
-# PyA4: Python implementation of iA4 spectral decomposition methods
+# PyiA4: Python implementation of iA4 spectral decomposition methods
 
 A Python implementation of the **Improved A4 rational decomposition** for thermal quantum statistics, designed to efficiently approximate Bose and Fermi functions.
 
