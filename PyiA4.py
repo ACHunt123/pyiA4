@@ -170,11 +170,13 @@ class iA4Decomposition():
             # Load in fitting data
             if self.distribution=='Bose':
                 self.Fx = self.Rg + 0j   
-                self.weights = support*self.J_func(support)
+                self.weights = self.support*self.J_func(self.support)
+                self.decomposed_func='Radius of Gyration'
 
             elif self.distribution=='Fermi':
                 self.Fx = self.Fp + 0j    
-                self.weights = support*self.J_func(support) #not sure what this should exactly be yet....
+                self.weights = self.support*self.J_func(self.support) #not sure what this should exactly be yet....
+                self.decomposed_func='Fermi Pole Function'
 
             else:
                raise ValueError( f"Unknown distribution '{self.distribution}'. "
@@ -252,13 +254,13 @@ class iA4Decomposition():
         # Save results, making directory if needed
         os.makedirs(outpath, exist_ok=True)
         AAAdata = np.column_stack((np.real(self.pol),np.imag(self.pol),np.real(self.res),np.imag(self.res),))
-        AAAheader=f"AAA decomposition of Radius of Gyration.\n\n{self.printparams()}\n\n{'pol_real':<22}{'pol_imag':<22}{'res_real':<22}{'res_imag':<22}"
+        AAAheader=f"AAA decomposition of {self.decomposed_func}.\n\n{self.printparams()}\n\n{'pol_real':<22}{'pol_imag':<22}{'res_real':<22}{'res_imag':<22}"
         np.savetxt(os.path.join(outpath, f'AAA_poles_residues{extension}'),AAAdata,header=AAAheader, fmt="%22.16e %22.16e %22.16e %22.16e")
         A4data = np.column_stack((np.array([np.nan,*self.eta_n]),self.k_n))
-        A4header=f"A4 decomposition of Radius of Gyration.\n\n{self.printparams()}\nNote that the eta_n=nan corresponds to the constant term in the expansion\n\n{'eta_n':<22}{'k_n':<22}"
+        A4header=f"A4 decomposition of {self.decomposed_func}.\n\n{self.printparams()}\nNote that the eta_n=nan corresponds to the constant term in the expansion\n\n{'eta_n':<22}{'k_n':<22}"
         np.savetxt(os.path.join(outpath, f'weighted_A4_decomp{extension}'),A4data,header=A4header, fmt="%22.16e %22.16e")
         iA4data = np.column_stack((np.array([np.nan,*self.eta_tilde_n]),self.k_tilde_n))
-        iA4header=f"iA4 decomposition of Radius of Gyration.\n\n{self.printparams()}\nNote that the eta_n=nan corresponds to the constant term in the expansion\n\n{'eta_n':<22}{'k_n':<22}"
+        iA4header=f"iA4 decomposition of {self.decomposed_func}.\n\n{self.printparams()}\nNote that the eta_n=nan corresponds to the constant term in the expansion\n\n{'eta_n':<22}{'k_n':<22}"
         np.savetxt(os.path.join(outpath, f'iA4_decomp{extension}'),iA4data,header=iA4header, fmt="%22.16e %22.16e")
         print(f'Files saved successfully in {outpath}')
         # save the arrays of interest to a .npz for benchmarking and checking etc
@@ -279,6 +281,6 @@ if __name__=='__main__':
         """Drude-Lorentz spectral density: J(w) = 2 * lambda * (gamma * w) / (w^2 + gamma^2)."""
         return 2.0 * lam * (gam * omega) / (omega**2 + gam**2)
 
-    A4decomp=iA4Decomposition(beta=1000,J_func=j_drude,K=7,distribution='Bose',N_support=10000)
+    A4decomp=iA4Decomposition(beta=1000,J_func=j_drude,K=7,distribution='Fermi',N_support=10000)
     A4decomp.compute(doplot=True)
     A4decomp.writetofile(outpath='data')
