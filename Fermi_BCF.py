@@ -2,22 +2,24 @@ import os
 import sys
 import numpy as np
 import matplotlib.pyplot as plt
-from PyA4 import A4Decomposition
 import numpy as np
 import matplotlib.pyplot as plt
 
 class FermiBCF:
     """
     Bath correlation function (BCF) constructed from a pole-residue
-    representation of the spectral density, and radius of Gyrations
+    representation of the spectral density, and Fermi pole function
 
     Assumes simple poles, and that J(w) and F(w) also do not share any poles
+
+    Uses hbar=1
     """
 
-    def __init__(self, beta):
+    def __init__(self, beta,mu=0):
         self.beta = beta
+        self.mu = mu
         self.Jw_pol = None 
-        self.Rg_pol = None
+        self.F_pol = None
 
     # --------------------------------------------------
     # Input
@@ -65,9 +67,9 @@ class FermiBCF:
         self.Jw_res_neg =  np.conj(self.Jw_res_pos)
         self.Jw_res =  np.concatenate([self.Jw_res_pos,self.Jw_res_neg])
         
-    def set_Rg_lorentzian_form(self,eta,k):
+    def set_F_lorentzian_form(self,eta,k):
         """
-        Define the pole-residue representation of the radius of gyration R_g(ω).
+        Define the pole-residue representation of the Fermi pole function F(ω).
 
         The function R_g(ω) is assumed to be represented using purely imaginary simple poles
         occurring in ±iη pairs (as an A4, Pade or Matsubara decomposition would give).
@@ -83,14 +85,14 @@ class FermiBCF:
         """
         eta=np.asarray(eta)
         k=np.asarray(k)
-        Rg_pol_pos = 1.j*eta[1:]
-        Rg_res_pos = k[1:]/(Rg_pol_pos*2.)
-        Rg_con = k[0]
-        self.set_Rg(Rg_pol_pos,Rg_res_pos,Rg_con)
+        F_pol_pos = 1.j*eta[1:]
+        F_res_pos = k[1:]/(F_pol_pos*2.)
+        F_con = k[0]
+        self.set_F(F_pol_pos,F_res_pos,F_con)
 
-    def set_Rg(self, pos_poles, pos_residues,constant):
+    def set_F(self, pos_poles, pos_residues,constant):
         """
-        Define the pole-residue representation of the radius of gyration R_g(ω).
+        Define the pole-residue representation of the Fermi pole function F(ω).
 
         Parameters
         ----------
@@ -102,15 +104,15 @@ class FermiBCF:
             automatically.
     
         """
-        self.Rg_pol_pos = np.asarray(pos_poles)
-        self.Rg_pol_neg = np.conj(self.Rg_pol_pos)
-        self.Rg_pol = np.concatenate([self.Rg_pol_pos,self.Rg_pol_neg])
+        self.F_pol_pos = np.asarray(pos_poles)
+        self.F_pol_neg = np.conj(self.F_pol_pos)
+        self.F_pol = np.concatenate([self.F_pol_pos,self.F_pol_neg])
 
-        self.Rg_res_pos = np.asarray(pos_residues)
-        self.Rg_res_neg =  np.conj(self.Rg_res_pos)
-        self.Rg_res =  np.concatenate([self.Rg_res_pos,self.Rg_res_neg])
+        self.F_res_pos = np.asarray(pos_residues)
+        self.F_res_neg =  np.conj(self.F_res_pos)
+        self.F_res =  np.concatenate([self.F_res_pos,self.F_res_neg])
 
-        self.Rg_con = constant
+        self.F_con = constant
 
     def J(self, w):
         if self.Jw_pol is None: raise RuntimeError("Spectral density not set")
@@ -118,9 +120,9 @@ class FermiBCF:
         result = np.sum(self.Jw_res[:, None] / (w_arr[None, :] - self.Jw_pol[:, None]), axis=0)
         return result[0] if np.isscalar(w) else result
     
-    def Rg(self, w):
-        if self.Rg_pol is None: raise RuntimeError("Spectral density not set")
-        return np.sum(self.Rg_res[:,None] / (w[None,:] - self.Rg_pol[:,None]), axis=0)+self.Rg_con
+    def F(self, w):
+        if self.F_pol is None: raise RuntimeError("Fermi pole function not set")
+        return np.sum(self.F_res[:,None] / (w[None,:] - self.F_pol[:,None]), axis=0)+self.F_con
 
     def plot_J(self, wmin, wmax, npts=1000, show=False):
         w = np.linspace(wmin, wmax, npts)
@@ -147,122 +149,198 @@ class FermiBCF:
     # BCF
     # --------------------------------------------------
     def compute_bcf(self):
-        """
-        Compute the bath correlation function using the poles and residues supplied.
+        r"""Compute the fermionic bath correlation function using pole-residue expansions.
+        The fermionic bath correlation function :math:`C^\sigma(t)` is defined by the integral:
 
-        The correlation function is defined as
+        .. math::
 
-            C(t) = (1/π) ∫ dω J(ω) ω B(ω, t),
+            C^\sigma(t) = \frac{\hbar}{\pi} \int_{-\infty}^{\infty} \mathrm{d}\omega \, \frac{e^{\sigma i \omega t} J^\sigma(\omega)}{1 + e^{\sigma \beta \hbar (\omega - \mu)}}
 
-        where J(ω) is the bath spectral density and B(ω, t) is the
-        position autocorrelation function of a bath mode.
+        Decomposing the Fermi-Dirac distribution into Quantum Fluctuation (QF) and Quantum Statistical (QS) 
+        contributions yields:
 
-        For our Bosonic bath, B(ω, t) is given by
+        .. math::
 
-            B(ω, t) = [ 1/(β ω²) + R²(ω) ] cos(ω t) − i ℏ/(2 ω) sin(ω t),
+            C^\sigma(t) = \frac{\hbar}{2\pi} \int_{-\infty}^{\infty} \mathrm{d}\omega \, e^{\sigma i \omega t} J^\sigma(\omega)
+            - \frac{1}{\pi} \int_{-\infty}^{\infty} \mathrm{d}\omega \, e^{\sigma i \omega t} J^\sigma(\omega) (\omega - \mu) F(\omega - \mu)
 
-        where β = 1/(k_B T) is the inverse temperature, ℏ is the reduced
-        Planck constant, and R²(ω) is the radius of gyration.
+        where :math:`F(\omega) = \frac{\hbar}{2\omega} \tanh\left(\frac{\beta \hbar \omega}{2}\right)` is the Fermi Pole Function (FPF).
 
-        Outputs coefficients such that
-        C(t) = \sum_n kap[n] \exp{-gam[n] t} + zeta delta(t)
+        Using a rational approximation for the FPF, :math:`F(\omega) \approx k_0 + \sum_{n=1}^K \frac{k_n}{\omega^2 + \eta_n^2}`,
+        and the pole-residue decomposition of the spectral density :math:`J(\omega) = \sum_{j=1}^N \left( \frac{r_j}{\omega - p_j} + \frac{r_j^*}{\omega - p_j^*} \right)`, 
+        the correlation function for :math:`t > 0` expands into a sum of exponentials and a prompt delta function:
+
+        .. math::
+
+            C^+(t) = \sum_{j=1}^N c_j e^{-\gamma_j t} + \sum_{n=1}^K c_n e^{-\gamma_n t} + \zeta \delta(t)
+
+        The expansion parameters evaluate to:
+
+        .. math::
+
+            c_j &= i r_j \left[ \hbar - 2(p_j - \mu) F_K(p_j - \mu) \right], \quad &\gamma_j = -i p_j, \\
+            c_n &= -i k_n J(\mu + i\eta_n), \quad &\gamma_n = \eta_n - i\mu, \\
+            \zeta &= -2 k_0 \sum_{j=1}^N (r_j + r_j^*)
+
+        The cs and gammas are stacked into kapp=[{c_j},{c_k}] and gam=[{gamma_j},{gamma_k}] when outputted.
+
+        Due to the assumed symmetry of J(w), C^-(t) is simply the complex conjugate of the originally outputted one
         """
         if self.Jw_pol is None: raise RuntimeError("Spectral density not set")
-        if self.Rg_pol is None: raise RuntimeError("Rg decomposition not set")
+        if self.F_pol is None: raise RuntimeError("F decomposition not set")
 
-        # Find the frequencies and the Masks for the Jw and Rg coeffs
-        self.gam=-1j*np.concatenate([self.Jw_pol_pos,self.Rg_pol_pos])
+        # Find the frequencies and the Masks for the Jw and F coeffs
+        gam=-1j*np.concatenate([self.Jw_pol_pos,self.F_pol_pos+self.mu])
         n_Jw=len(self.Jw_pol_pos)
         Jw_idx = np.arange(n_Jw)
 
         # Find the prefactors [more difficult...]
-        self.kap=np.zeros_like(self.gam,dtype=complex)
-        # 1) Add on the classical stuff IGNORING 1/w PV (as it must cancel by symmetry)
-        self.kap[Jw_idx] += (2.j/self.beta)*self.Jw_res_pos/self.Jw_pol_pos
-        # 2) Add on the imaginary stuff
-        self.kap[Jw_idx] -=  1.j*self.Jw_res_pos
-        # 3) Add on the term with Rg poles and Jw poles combined
-        # do the poles in Jw
+        kap=np.zeros_like(gam,dtype=complex)
         for indx,(Jw_pol_pos_i,Jw_res_pos_i) in enumerate(zip(self.Jw_pol_pos,self.Jw_res_pos)):
-            self.kap[indx] += 2.j * Jw_res_pos_i * self.evaluate(self.Rg_res,self.Rg_pol,Jw_pol_pos_i)*Jw_pol_pos_i
-        # do the poles in Rg
-        for indx,(Rg_pol_pos_i,Rg_res_pos_i) in enumerate(zip(self.Rg_pol_pos,self.Rg_res_pos)):
-            self.kap[indx+n_Jw] += 2.j * Rg_res_pos_i * self.evaluate(self.Jw_res,self.Jw_pol,Rg_pol_pos_i)*Rg_pol_pos_i
-        # 4) Finally do the constant term in Rg
-        # there is a divergence (as orders of w equal on top and bottom) so we have to separate
-        self.zeta=0+0.j #delta function coeff
-        for indx,(Jw_pol_pos_i,Jw_res_pos_i,Jw_pol_neg_i,Jw_res_neg_i) in enumerate(zip(self.Jw_pol_pos,self.Jw_res_pos,self.Jw_pol_neg,self.Jw_res_neg)):
-            self.zeta += 2 * self.Rg_con* (Jw_res_pos_i + Jw_res_neg_i)
-            self.kap[indx] += 2.j * self.Rg_con* Jw_res_pos_i*(Jw_pol_pos_i**2 - Jw_pol_pos_i*Jw_pol_neg_i)/(Jw_pol_pos_i-Jw_pol_neg_i)
-        return self.kap,self.gam,self.zeta
+            kap[indx] =  1.j*Jw_res_pos_i*(1 - 2*(Jw_pol_pos_i-self.mu)*(self.evaluate(self.F_res,self.F_pol,Jw_pol_pos_i-self.mu)+self.F_con))
+        
+        for indx,(F_pol_pos_i,F_res_pos_i) in enumerate(zip(self.F_pol_pos,self.F_res_pos)):
+            kap[indx+n_Jw] = -2.j * F_res_pos_i * F_pol_pos_i* self.evaluate(self.Jw_res,self.Jw_pol,F_pol_pos_i+self.mu)
+         
+        zeta=-2*self.F_con*np.sum(self.Jw_res_pos+self.Jw_res_pos.conj())
+
+        return kap, gam, zeta
+
     
-    def compute_mats_infin_bcf(self,K):
+    def compute_mats_infin_bcf(self, K):
+        r"""Compute the fermionic bath correlation function C^+(t) using a 
+        Matsubara pole expansion with K thermal modes.
         """
-        Compute the bath correlation function using the poles and residues supplied from J(w).
+        if self.Jw_pol is None:
+            raise RuntimeError("Spectral density not set")
 
-        Uses the Matsubara decomposition for the bath with infinite modes.
+        # Fermionic Matsubara frequencies: \nu_n = (2n - 1) * \pi / \beta
+        vns = (2 * np.arange(1, K + 1) - 1) * np.pi / self.beta
+        # Decay rates: \gamma_j = -i*p_j (bath), \gamma_n = \nu_n - i*\mu (thermal)
+        gam = np.concatenate([-1j * self.Jw_pol_pos, vns - 1j * self.mu])
+        n_Jw = len(self.Jw_pol_pos)
 
-        The correlation function is defined as
+        # 3. Expansion prefactors
+        kap = np.zeros_like(gam, dtype=complex)
 
-            C(t) = (1/π) ∫ dω J(ω) ω B(ω, t),
+        # Bath modes: c_j = 2i * r_j * f(p_j - \mu) = i * r_j * [1 - tanh(\beta(p_j - \mu)/2)]
+        kap[:n_Jw] = 1.j * self.Jw_res_pos * (1.0 - np.tanh(0.5 * self.beta * (self.Jw_pol_pos - self.mu)))
 
-        where J(ω) is the bath spectral density.
-          such that
-        C(t) = \sum_n kap[n] \exp{-gam[n] t} + zeta delta(t)
+        # Thermal modes: c_n = (-2i / \beta) * J(\mu + i*\nu_n)
+        for indx, vn in enumerate(vns):
+            w_thermal = self.mu + 1.j * vn
+            Jw_val = self.evaluate(self.Jw_res, self.Jw_pol, w_thermal)
+            kap[indx + n_Jw] = (-2.j / self.beta) * Jw_val
+
+        # High-frequency tail / Ishizaki-Tanimura residual contact term:
+        # k_0 = \beta/4 - (2/\beta) \sum_{n=1}^K 1/\nu_n^2
+        if K > 0:
+            k0 = 0.25 * self.beta - (2.0 / self.beta) * np.sum(1.0 / vns**2)
+        else:
+            k0 = 0.25 * self.beta
+        zeta = -2.0 * k0 * np.sum(self.Jw_res_pos + self.Jw_res_pos.conj())
+
+        return kap, gam, zeta
+
+
+    def compute_exact_bcf_grid(self, t, tol=1e-6, max_iter=8):
+        """Compute exact C^+(t) via direct grid integration with automatic d_omega refinement.
+        Uses vector dot-products and composite Simpson integration for high speed and low memory.
         """
-        if self.Jw_pol is None: raise RuntimeError("Spectral density not set")
+        t_arr = np.atleast_1d(t)
+        # Dynamically set fixed w_cutoff from bath bandwidth and Fermi tail
+        max_pole_mag = np.max(np.abs(self.Jw_pol_pos)) if self.Jw_pol_pos is not None else 10.0
+        w_cut = max(50.0, 15.0 * max_pole_mag, np.abs(self.mu) + 60.0 / self.beta)
+        N = 2000  # Initial grid points (must be even for Simpson's rule)
+        c_prev = None
+        for i in range(max_iter):
+            print(f'computing  exact bcf, iteration {i+1}/{max_iter}')
+            w = np.linspace(-w_cut, w_cut, N)
+            dx = w[1] - w[0]
+            # Fermi-Dirac distribution
+            f_w = 1.0 / (1.0 + np.exp(np.clip(self.beta * (w - self.mu), -100, 100)))
+            # Composite Simpson's rule 1D integration weights
+            simpson_coefs = np.ones(N)
+            simpson_coefs[1:-1:2] = 4.0
+            simpson_coefs[2:-2:2] = 2.0
+            weights = (dx / (3.0 * np.pi)) * self.J(w) * f_w * simpson_coefs
+            # Fast matrix-vector contraction: shape (N,) @ shape (N, len(t))
+            c_curr = weights @ np.exp(1j * np.outer(w, t_arr))
+            # Convergence check on halving d_omega
+            if c_prev is not None and np.max(np.abs(c_curr - c_prev)) < tol:
+                break
+            c_prev = c_curr
+            N *= 2  # Double N -> Halves d_omega while keeping w_cut fixed
 
-        # Get the matsubara frequencies
-        wns = np.arange(1,K+1)*2*np.pi/(self.beta)
+        return c_curr[0] if np.isscalar(t) else c_curr
+    
 
-        # Find the frequencies and the Masks for the Jw and Rg coeffs
-        self.gam=np.concatenate([-1j*self.Jw_pol_pos,wns])
-        n_Jw=len(self.Jw_pol_pos)
-        Jw_idx = np.arange(n_Jw)
-
-        # Find the prefactors
-        self.kap=np.zeros_like(self.gam,dtype=complex)
-        
-        # Get the infinite mode prefactors for Jw
-        self.kap[Jw_idx] = 1.j*self.Jw_res_pos/np.tanh(self.beta*self.Jw_pol_pos/2)
-
-        # do the explicit matsubara poles' prefactors
-        for indx,(wn) in enumerate(wns):
-            Rg_pol_pos_i = 1.j*wn
-            Rg_res_pos_i = -1.j/(self.beta*wn)
-            self.kap[indx+n_Jw] += 2.j * Rg_res_pos_i * self.evaluate(self.Jw_res,self.Jw_pol,Rg_pol_pos_i)*Rg_pol_pos_i
-        
-        # do the Ishizaki-Tanimura for the delta function (assumes J(w->0) ~ w)
-        # done by calculation of area under the Re[C(t)] then removing the exponentials
-        total_area = np.sum(-2*self.Jw_res_pos/self.Jw_pol_pos**2)/self.beta
-        area = total_area - np.sum(self.kap/self.gam)
-        self.zeta=area*2  # as the delta function covers + and - and we calculate only area of +ve t
-
-        # add on the imaginary stuff
-        self.kap[Jw_idx] -=  1.j*self.Jw_res_pos
-
-        return self.kap,self.gam,self.zeta
-
+    
 if __name__ == '__main__':
     # Initialize object
-    beta=11
-    bcf = BoseBCF(beta=beta)
+    beta=1
+    bcf = FermiBCF(beta=beta,mu=2)
 
-    # set Rg (with K pole A4 decomposition)
-    K=5
+    # set F (with K pole A4 decomposition)
+    K=4
     hbar=1
-    A4decomp = A4Decomposition(beta,hbar,K,distribution='Bose') # Initialize A4 decompostion
-    eta, k = A4decomp.compute(doplot=False)
-    bcf.set_Rg_lorentzian_form(eta,k)
+    from PyA4 import A4Decomposition
+
+    A4decomp = A4Decomposition(beta,K=K,distribution='Fermi') # Initialize A4 decompostion
+    eta, k = A4decomp.compute(doplot=True)
+    bcf.set_F_lorentzian_form(eta,k)
 
     # set Jw (Debye bath)
-    eta_DL=2
-    gam_DL=2
-    Jw_pos_residues = [eta_DL*gam_DL/2]
-    Jw_pos_poles=[1.j*gam_DL]
+    Gamma = 2.0  # Hybridization strength (peak value of J(w))
+    W = 2.0      # Lead bandwidth / cutoff frequency
+    mu_0 = 0.0   # Center of the conduction band (often 0 or equal to self.mu)
+    # Upper-half-plane pole: p_1 = mu_0 + i*W
+    Jw_pos_poles = [mu_0 + 1.j * W]
+    # Residue for J(w) = Gamma * W^2 / ((w - mu_0)^2 + W^2)
+    Jw_pos_residues = [-0.5j * Gamma * W]
     bcf.set_Jw(Jw_pos_poles, Jw_pos_residues)
 
-    kap,gam,zet = bcf.compute_bcf()
+    # --------------------------------------------------
+    # Pole-Residue Expansion using A4
+    t = np.linspace(0.01, 5.0, 200)
+    kap,gam,zet=bcf.compute_bcf()
+    c_pole = np.sum(kap[:, None] * np.exp(-gam[:, None] * t[None, :]), axis=0)
+    # --------------------------------------------------
+    #  Infinite Matsubara Expansion
+    kap_mats, gam_mats, _ = bcf.compute_mats_infin_bcf(K=K)
+    c_mats = np.sum(kap_mats[:, None] * np.exp(-gam_mats[:, None] * t[None, :]), axis=0)
+    #  Exact Direct Grid Integration
+    c_exact = bcf.compute_exact_bcf_grid(t)
+    # --------------------------------------------------
+
+    # Plotting
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.5))
+
+    # Real Part
+    ax1.plot(t, np.real(c_exact), 'k-', lw=2.5, label='Exact Grid')
+    ax1.plot(t, np.real(c_pole), 'r--', lw=1.5, label='Pole-Residue')
+    ax1.plot(t, np.real(c_mats), 'b:', lw=1.5, label='Matsubara (K=15)')
+    ax1.set_xlabel('Time $t$')
+    ax1.set_ylabel(r'$\mathrm{Re}[C^+(t)]$')
+    ax1.set_title('Real Part (Quantum Fluctuations)')
+    ax1.legend()
+    ax1.grid(True, alpha=0.3)
+
+    # Imaginary Part
+    ax2.plot(t, np.imag(c_exact), 'k-', lw=2.5, label='Exact Grid')
+    ax2.plot(t, np.imag(c_pole), 'r--', lw=1.5, label='Pole-Residue')
+    ax2.plot(t, np.imag(c_mats), 'b:', lw=1.5, label='Matsubara (K=15)')
+    ax2.set_xlabel('Time $t$')
+    ax2.set_ylabel(r'$\mathrm{Im}[C^+(t)]$')
+    ax2.set_title('Imaginary Part (Quantum Response)')
+    ax2.legend()
+    ax2.grid(True, alpha=0.3)
+
+    plt.tight_layout()
+    plt.show()
+
+
+    
     print('Coefficients\n')
     print('kap',kap)
     print('gam',gam)
