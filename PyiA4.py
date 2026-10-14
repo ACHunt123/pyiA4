@@ -174,7 +174,7 @@ class iA4Decomposition():
 
             elif self.distribution=='Fermi':
                 self.Fx = self.Fp + 0j    
-                self.weights = self.support*self.J_func(self.support+self.mu) #not sure what this should exactly be yet....
+                self.weights = self.support*self.J_func(self.support+self.mu) #weights from shifting w <- w-mu in integral
                 self.decomposed_func='Fermi Pole Function'
 
             else:
@@ -280,6 +280,6 @@ if __name__=='__main__':
         """Drude-Lorentz spectral density: J(w) = 2 * lambda * (gamma * w) / (w^2 + gamma^2)."""
         return 2.0 * lam * (gam * omega) / (omega**2 + gam**2)
 
-    A4decomp=iA4Decomposition(beta=1000,J_func=j_drude,K=7,distribution='Fermi',N_support=10000)
+    A4decomp=iA4Decomposition(beta=1000,J_func=j_drude,K=4,distribution='Bose',N_support=10000)
     A4decomp.compute(doplot=True)
     A4decomp.writetofile(outpath='data')

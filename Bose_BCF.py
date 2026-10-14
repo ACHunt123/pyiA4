@@ -254,7 +254,7 @@ class BoseBCF:
 if __name__ == '__main__':
     # Initialize object
     beta=10
-    K=15
+    K=4
 
     # set Jw (Debye bath)
     bcf = BoseBCF(beta=beta)
