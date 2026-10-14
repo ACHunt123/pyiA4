@@ -5,10 +5,8 @@ __maintainer__ = 'A. C. Hunt'
 import numpy as np
 import matplotlib.pyplot as plt
 import os
-from scipy.interpolate import AAA as scipy_AAA
-from decompositions import ESPRIT_FT,AAA_BT
-from wAAA import WeightedAAA
-from wVarPro import weightedVarPro
+from utils.wAAA import WeightedAAA
+from utils.wVarPro import weightedVarPro
 
 class iA4Decomposition():
     """
@@ -220,7 +218,7 @@ class iA4Decomposition():
 
             if doplot: # Plot results
                 plt.figure()
-                plt.plot(support.real,self.J_func(support.real),'r',label='Jw')
+                plt.plot(support.real,self.J_func(support.real).real,'r',label='Jw')
                 plt.plot(support.real, self.Fx.real , 'k-', label='Exact')
                 plt.plot(support.real, original_fit.real, 'r--', label=f'AAA (error={self.error_AAA:.2e})')
                 plt.plot(support.real, fit_A4.real, 'g--', label=f'A4 (error={self.error_A4:.2e})')

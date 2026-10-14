@@ -13,7 +13,7 @@ class weightedVarPro:
         if weights is None:
             self.weights = np.ones(M, dtype=float)
         else:
-            self.weights = np.atleast_1d(weights).astype(float)
+            self.weights = np.atleast_1d(np.real(weights)).astype(float)
         self.wF = self.weights * self.F
 
         self._last_log_eta = None

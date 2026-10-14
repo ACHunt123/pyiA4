@@ -1,7 +1,3 @@
-import os
-import sys
-import numpy as np
-import matplotlib.pyplot as plt
 import numpy as np
 import matplotlib.pyplot as plt
 
@@ -278,27 +274,26 @@ class FermiBCF:
     
 if __name__ == '__main__':
     # Initialize object
-    beta=1
-    bcf = FermiBCF(beta=beta,mu=2)
-
-    # set F (with K pole A4 decomposition)
+    beta=100
     K=4
-    hbar=1
-    from PyA4 import A4Decomposition
-
-    A4decomp = A4Decomposition(beta,K=K,distribution='Fermi') # Initialize A4 decompostion
-    eta, k = A4decomp.compute(doplot=True)
-    bcf.set_F_lorentzian_form(eta,k)
+    mu=0
 
     # set Jw (Debye bath)
-    Gamma = 2.0  # Hybridization strength (peak value of J(w))
-    W = 2.0      # Lead bandwidth / cutoff frequency
-    mu_0 = 0.0   # Center of the conduction band (often 0 or equal to self.mu)
+    bcf = FermiBCF(beta=beta,mu=mu)
+    Gamma = 2.0  
+    W = 2.0      
+    mu_0 = mu
     # Upper-half-plane pole: p_1 = mu_0 + i*W
     Jw_pos_poles = [mu_0 + 1.j * W]
     # Residue for J(w) = Gamma * W^2 / ((w - mu_0)^2 + W^2)
     Jw_pos_residues = [-0.5j * Gamma * W]
     bcf.set_Jw(Jw_pos_poles, Jw_pos_residues)
+
+    #get the iA4 F (with K pole A4 decomposition)
+    from PyiA4 import iA4Decomposition
+    A4decomp = iA4Decomposition(beta,K=K,J_func=bcf.J,distribution='Fermi',w_max=100) # Initialize A4 decompostion
+    eta, k = A4decomp.compute(doplot=False)
+    bcf.set_F_lorentzian_form(eta,k)
 
     # --------------------------------------------------
     # Pole-Residue Expansion using A4
@@ -315,29 +310,28 @@ if __name__ == '__main__':
 
     # Plotting
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.5))
-
     # Real Part
     ax1.plot(t, np.real(c_exact), 'k-', lw=2.5, label='Exact Grid')
-    ax1.plot(t, np.real(c_pole), 'r--', lw=1.5, label='Pole-Residue')
-    ax1.plot(t, np.real(c_mats), 'b:', lw=1.5, label='Matsubara (K=15)')
+    ax1.plot(t, np.real(c_pole), 'r--', lw=1.5, label=f'iA4 (K={K})')
+    ax1.plot(t, np.real(c_mats), 'b:', lw=1.5, label=f'Matsubara (K={K})')
     ax1.set_xlabel('Time $t$')
-    ax1.set_ylabel(r'$\mathrm{Re}[C^+(t)]$')
+    ax1.set_ylabel(r'$\mathrm{Re}[C(t)]$')
     ax1.set_title('Real Part (Quantum Fluctuations)')
     ax1.legend()
     ax1.grid(True, alpha=0.3)
-
     # Imaginary Part
     ax2.plot(t, np.imag(c_exact), 'k-', lw=2.5, label='Exact Grid')
-    ax2.plot(t, np.imag(c_pole), 'r--', lw=1.5, label='Pole-Residue')
-    ax2.plot(t, np.imag(c_mats), 'b:', lw=1.5, label='Matsubara (K=15)')
+    ax2.plot(t, np.imag(c_pole), 'r--', lw=1.5, label=f'iA4 (K={K})')
+    ax2.plot(t, np.imag(c_mats), 'b:', lw=1.5, label=f'Matsubara (K={K})')
     ax2.set_xlabel('Time $t$')
-    ax2.set_ylabel(r'$\mathrm{Im}[C^+(t)]$')
+    ax2.set_ylabel(r'$\mathrm{Im}[C(t)]$')
     ax2.set_title('Imaginary Part (Quantum Response)')
     ax2.legend()
     ax2.grid(True, alpha=0.3)
 
     plt.tight_layout()
     plt.show()
+    exit()
 
 
     

@@ -1,12 +1,14 @@
-from PyA4 import A4Decomposition
+from PyiA4 import iA4Decomposition
 
-A4 = A4Decomposition(
-    beta=100,
-    K=8,
-    distribution="Bose",
-    rational_decomposition_type="AAA",
-    N_support=10000,
-    w_max=100
-)
+ # example J(w) function for the weightign
+def j_drude(omega, lam=1.0, gam=1.0):
+    """Drude-Lorentz spectral density: J(w) = 2 * lambda * (gamma * w) / (w^2 + gamma^2)."""
+    return 2.0 * lam * (gam * omega) / (omega**2 + gam**2)
 
-eta_n, k_n = A4.compute(doplot=True)
+A4decomp=iA4Decomposition(beta=1000,
+                          J_func=j_drude,
+                          K=7,
+                          distribution='Fermi',
+                          N_support=10000)
+A4decomp.compute(doplot=True)
+A4decomp.writetofile(outpath='data')

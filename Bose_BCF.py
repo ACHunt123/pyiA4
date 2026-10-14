@@ -1,8 +1,3 @@
-import os
-import sys
-import numpy as np
-import matplotlib.pyplot as plt
-from PyA4 import A4Decomposition
 import numpy as np
 import matplotlib.pyplot as plt
 
@@ -258,27 +253,27 @@ class BoseBCF:
 
 if __name__ == '__main__':
     # Initialize object
-    beta=1
-    bcf = BoseBCF(beta=beta)
-
-    # set Rg (with K pole A4 decomposition)
-    K=5
-    A4decomp = A4Decomposition(beta,K=K,distribution='Bose') # Initialize A4 decompostion
-    eta, k = A4decomp.compute(doplot=True)
-    bcf.set_Rg_lorentzian_form(eta,k)
+    beta=10
+    K=15
 
     # set Jw (Debye bath)
+    bcf = BoseBCF(beta=beta)
     eta_DL=2
     gam_DL=2
     Jw_pos_residues = [eta_DL*gam_DL/2]
     Jw_pos_poles=[1.j*gam_DL]
     bcf.set_Jw(Jw_pos_poles, Jw_pos_residues)
 
-    # Time grid t >= 0
-    t = np.linspace(0.01, 5.0, 200)
+    # get the iA4 Rg
+    from PyiA4 import iA4Decomposition
+    iA4decomp = iA4Decomposition(beta,J_func=bcf.J,K=K,distribution='Bose') # Initialize A4 decompostion
+    eta, k = iA4decomp.compute(doplot=True)
+    bcf.set_Rg_lorentzian_form(eta,k)
+
 
     # --------------------------------------------------
     # Pole-Residue Expansion using A4
+    t = np.linspace(0.01, 5.0, 200)
     kap, gam, zet = bcf.compute_bcf()
     c_pole = np.sum(kap[:, None] * np.exp(-gam[:, None] * t[None, :]), axis=0)
     # Infinite Matsubara Expansion
@@ -293,7 +288,7 @@ if __name__ == '__main__':
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.5))
     # Real Part
     ax1.plot(t, np.real(c_exact), 'k-', lw=2.5, label='Exact Grid')
-    ax1.plot(t, np.real(c_pole), 'r--', lw=1.5, label=f'Pole-Residue (K={K})')
+    ax1.plot(t, np.real(c_pole), 'r--', lw=1.5, label=f'IA4 (K={K})')
     ax1.plot(t, np.real(c_mats), 'b:', lw=1.5, label=f'Matsubara (K={K})')
     ax1.set_xlabel('Time $t$')
     ax1.set_ylabel(r'$\mathrm{Re}[C(t)]$')
@@ -302,7 +297,7 @@ if __name__ == '__main__':
     ax1.grid(True, alpha=0.3)
     # Imaginary Part
     ax2.plot(t, np.imag(c_exact), 'k-', lw=2.5, label='Exact Grid')
-    ax2.plot(t, np.imag(c_pole), 'r--', lw=1.5, label=f'Pole-Residue (K={K})')
+    ax2.plot(t, np.imag(c_pole), 'r--', lw=1.5, label=f'IA4 (K={K})')
     ax2.plot(t, np.imag(c_mats), 'b:', lw=1.5, label=f'Matsubara (K={K})')
     ax2.set_xlabel('Time $t$')
     ax2.set_ylabel(r'$\mathrm{Im}[C(t)]$')
