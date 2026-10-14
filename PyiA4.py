@@ -36,7 +36,7 @@ class iA4Decomposition():
     where :math:`k_n` and :math:`\\eta_n` are the iA4 coefficients.
 
     """
-    def __init__(self,beta, J_func, K=4,w_max=None,N_support=10000,distribution='Bose'):
+    def __init__(self,beta, J_func, K=4,mu=0,w_max=None,N_support=10000,distribution='Bose'):
         """
         Initialize an iA4 spectral decomposition.
 
@@ -65,6 +65,7 @@ class iA4Decomposition():
         self.beta=beta
         self.J_func=J_func
         self.K=K
+        self.mu=mu
         # fitting parameters
         self.w_max = 500/(beta) if w_max == None else w_max
         self.N_support=N_support
@@ -173,7 +174,7 @@ class iA4Decomposition():
 
             elif self.distribution=='Fermi':
                 self.Fx = self.Fp + 0j    
-                self.weights = self.support*self.J_func(self.support) #not sure what this should exactly be yet....
+                self.weights = self.support*self.J_func(self.support+self.mu) #not sure what this should exactly be yet....
                 self.decomposed_func='Fermi Pole Function'
 
             else:
