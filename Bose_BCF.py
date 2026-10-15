@@ -223,33 +223,44 @@ class BoseBCF:
 
         return kap,gam,zeta
 
-    def compute_exact_bcf_grid(self, t, w_cutoff=1000.0, n_pts=20000, tol=1e-6,max_iter=5):
+    def exact_bcf_Ct(self, t, w_cutoff=1000.0, n_pts=20000, tol=1e-6,max_iter=8):
         """Compute exact bosonic C(t) via direct grid integration."""
         t_arr = np.atleast_1d(t)
-        max_pole_mag = np.max(np.abs(self.Jw_pol_pos)) if getattr(self, 'Jw_pol_pos', None) is not None else 1.0
+        max_pole_mag = np.max(np.abs(self.Jw_pol_pos)) if getattr(self, 'Jw_pol_pos', None) is not None else 10.0
         w_cut = max(float(w_cutoff), 1000.0 * max_pole_mag, 1000.0 / self.beta)
-        N = int(n_pts)
+        # Start with power-of-2 grid size for optimal FFT performance
         c_prev = None
         for i in range(max_iter):
-            print(f'computing  exact bcf, iteration {i+1}/{max_iter}')
-            w = np.linspace(-w_cut, w_cut, N)
-            dx = w[1] - w[0]
-            # Simple Bose-Einstein factor with exponent clipping
-            beta_w = np.clip(self.beta * w, -100, 100)
-            denom = -np.expm1(-beta_w)
-            denom[np.abs(beta_w) < 1e-10] = 1e-10  # Prevent 0/0 division at w = 0
-            bose_factor = 1.0 / denom
-            integrand_pre = (1.0 / np.pi) * self.J(w) * bose_factor
-            # Simpson's rule integration
-            simpson_coefs = np.ones(N)
-            simpson_coefs[1:-1:2] = 4.0
-            simpson_coefs[2:-2:2] = 2.0
-            weights = (dx / 3.0) * integrand_pre * simpson_coefs
-            c_curr = weights @ np.exp(-1j * np.outer(w, t_arr))
+            print(f'computing exact bcf (FFT), iteration {i+1}/{max_iter}')
+            # Uniform frequency grid excluding endpoint for exact FFT periodicity
+            w = np.linspace(-w_cut, w_cut, n_pts, endpoint=False)
+            # Evaluate C+(w)
+            Cw = self.exact_bcf_Cw(w)
+            # Natural FFT time grid: dt = pi / w_cut
+            dt = np.pi / w_cut
+            t_fft = np.arange(n_pts) * dt
+            # Inverse FFT computes integral_w C(w) exp(-i w t) dw with the correct shift
+            c_fft = (2.0 * w_cut) * np.exp(-1j * w_cut * t_fft) * np.fft.fft(Cw)/n_pts
+            # Interpolate FFT time grid to target user time grid t_arr
+            c_real = np.interp(t_arr, t_fft, np.real(c_fft))
+            c_imag = np.interp(t_arr, t_fft, np.imag(c_fft))
+            c_curr = c_real + 1j * c_imag
+            # Convergence check on doubling frequency grid resolution
             if c_prev is not None and np.max(np.abs(c_curr - c_prev)) < tol:
-                break
-            c_prev, N = c_curr, (N*2)-1
+                break     
+            c_prev = c_curr
+            n_pts *= 2  # Double grid density (halves d_omega)
         return c_curr[0] if np.isscalar(t) else c_curr
+
+    def exact_bcf_Cw(self, w):
+        """Compute exact bosonic spectral correlation function C(w)."""
+        w_arr = np.atleast_1d(w)
+        beta_w = np.clip(self.beta * w_arr, -100, 100)
+        denom = -np.expm1(-beta_w)
+        denom[np.abs(beta_w) < 1e-10] = 1e-10  # Prevent 0/0 division at w = 0
+        bose_factor = 1.0 / denom
+        c_w = (1.0 / np.pi) * self.J(w_arr) * bose_factor
+        return c_w[0] if np.isscalar(w) else c_w
 
 if __name__ == '__main__':
     # Initialize object
@@ -267,7 +278,7 @@ if __name__ == '__main__':
     # get the iA4 Rg
     from PyiA4 import iA4Decomposition
     iA4decomp = iA4Decomposition(beta,J_func=bcf.J,K=K,distribution='Bose') # Initialize A4 decompostion
-    eta, k = iA4decomp.compute(doplot=True)
+    eta, k = iA4decomp.compute(doplot=False)
     bcf.set_Rg_lorentzian_form(eta,k)
 
 
@@ -280,7 +291,7 @@ if __name__ == '__main__':
     kap_mats, gam_mats, _ = bcf.compute_mats_infin_bcf(K=K)
     c_mats = np.sum(kap_mats[:, None] * np.exp(-gam_mats[:, None] * t[None, :]), axis=0)
     # Exact Direct Grid Integration
-    c_exact = bcf.compute_exact_bcf_grid(t)
+    c_exact = bcf.exact_bcf_Ct(t)
     # --------------------------------------------------
 
 

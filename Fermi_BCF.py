@@ -239,44 +239,49 @@ class FermiBCF:
         return kap, gam, zeta
 
 
-    def compute_exact_bcf_grid(self, t, tol=1e-6, max_iter=8):
-        """Compute exact C^+(t) via direct grid integration with automatic d_omega refinement.
-        Uses vector dot-products and composite Simpson integration for high speed and low memory.
+    def exact_bcf_Ct(self, t,  w_cutoff=1000.0, n_pts=20000,tol=1e-6, max_iter=8):
+        """Compute exact C^+(t) via Fast Fourier Transform (FFT) over C+(w).
+        Uses IFFT for O(N log N) speed and interpolates to requested time grid `t`.
         """
         t_arr = np.atleast_1d(t)
-        # Dynamically set fixed w_cutoff from bath bandwidth and Fermi tail
-        max_pole_mag = np.max(np.abs(self.Jw_pol_pos)) if self.Jw_pol_pos is not None else 10.0
-        w_cut = max(50.0, 15.0 * max_pole_mag, np.abs(self.mu) + 60.0 / self.beta)
-        N = 2000  # Initial grid points (must be even for Simpson's rule)
+        max_pole_mag = np.max(np.abs(self.Jw_pol_pos)) if getattr(self, 'Jw_pol_pos', None) is not None else 10.0
+        w_cut = max(w_cutoff, 15.0 * max_pole_mag, np.abs(self.mu) + 60.0 / self.beta)
+        # Start with power-of-2 grid size for optimal FFT performance
         c_prev = None
         for i in range(max_iter):
-            print(f'computing  exact bcf, iteration {i+1}/{max_iter}')
-            w = np.linspace(-w_cut, w_cut, N)
-            dx = w[1] - w[0]
-            # Fermi-Dirac distribution
-            f_w = 1.0 / (1.0 + np.exp(np.clip(self.beta * (w - self.mu), -100, 100)))
-            # Composite Simpson's rule 1D integration weights
-            simpson_coefs = np.ones(N)
-            simpson_coefs[1:-1:2] = 4.0
-            simpson_coefs[2:-2:2] = 2.0
-            weights = (dx / (3.0 * np.pi)) * self.J(w) * f_w * simpson_coefs
-            # Fast matrix-vector contraction: shape (N,) @ shape (N, len(t))
-            c_curr = weights @ np.exp(1j * np.outer(w, t_arr))
-            # Convergence check on halving d_omega
+            print(f'computing exact bcf (FFT), iteration {i+1}/{max_iter}')
+            # Uniform frequency grid excluding endpoint for exact FFT periodicity
+            w = np.linspace(-w_cut, w_cut, n_pts, endpoint=False)
+            # Evaluate C+(w)
+            Cw = self.exact_bcf_Cw(w)
+            # Natural FFT time grid: dt = pi / w_cut
+            dt = np.pi / w_cut
+            t_fft = np.arange(n_pts) * dt
+            # Inverse FFT computes integral_w C+(w) exp(+i w t) dw
+            c_fft = (2.0 * w_cut) * np.exp(-1j * w_cut * t_fft)  * np.fft.ifft(Cw)
+            # Interpolate FFT time grid to target user time grid t_arr
+            c_real = np.interp(t_arr, t_fft, np.real(c_fft))
+            c_imag = np.interp(t_arr, t_fft, np.imag(c_fft))
+            c_curr = c_real + 1j * c_imag
+            # Convergence check on doubling frequency grid resolution
             if c_prev is not None and np.max(np.abs(c_curr - c_prev)) < tol:
-                break
+                break     
             c_prev = c_curr
-            N *= 2  # Double N -> Halves d_omega while keeping w_cut fixed
-
+            n_pts *= 2  # Double grid density (halves d_omega)
         return c_curr[0] if np.isscalar(t) else c_curr
     
-
+    def exact_bcf_Cw(self, w):
+        """Compute exact fermionic spectral correlation function C+(w)."""
+        w_arr = np.atleast_1d(w)
+        f_w = 1.0 / (1.0 + np.exp(np.clip(self.beta * (w_arr - self.mu), -100, 100)))
+        c_w = (1.0 / np.pi) * self.J(w_arr) * f_w
+        return c_w[0] if np.isscalar(w) else c_w
     
 if __name__ == '__main__':
     # Initialize object
-    beta=100
+    beta=10
     K=4
-    mu=0
+    mu=2
 
     # set Jw (Debye bath)
     bcf = FermiBCF(beta=beta,mu=mu)
@@ -305,7 +310,7 @@ if __name__ == '__main__':
     kap_mats, gam_mats, _ = bcf.compute_mats_infin_bcf(K=K)
     c_mats = np.sum(kap_mats[:, None] * np.exp(-gam_mats[:, None] * t[None, :]), axis=0)
     #  Exact Direct Grid Integration
-    c_exact = bcf.compute_exact_bcf_grid(t)
+    c_exact = bcf.exact_bcf_Ct(t)
     # --------------------------------------------------
 
     # Plotting
