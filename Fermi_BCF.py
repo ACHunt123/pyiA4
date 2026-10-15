@@ -239,7 +239,7 @@ class FermiBCF:
         return kap, gam, zeta
 
 
-    def exact_bcf_Ct(self, t,  w_cutoff=1000.0, n_pts=20000,tol=1e-6, max_iter=8):
+    def exact_Ct(self, t,  w_cutoff=1000.0, n_pts=20000,tol=1e-6, max_iter=8):
         """Compute exact C^+(t) via Fast Fourier Transform (FFT) over C+(w).
         Uses IFFT for O(N log N) speed and interpolates to requested time grid `t`.
         """
@@ -253,7 +253,7 @@ class FermiBCF:
             # Uniform frequency grid excluding endpoint for exact FFT periodicity
             w = np.linspace(-w_cut, w_cut, n_pts, endpoint=False)
             # Evaluate C+(w)
-            Cw = self.exact_bcf_Cw(w)
+            Cw = self.exact_Cw(w)
             # Natural FFT time grid: dt = pi / w_cut
             dt = np.pi / w_cut
             t_fft = np.arange(n_pts) * dt
@@ -270,11 +270,24 @@ class FermiBCF:
             n_pts *= 2  # Double grid density (halves d_omega)
         return c_curr[0] if np.isscalar(t) else c_curr
     
-    def exact_bcf_Cw(self, w):
+    def exact_Cw(self, w):
         """Compute exact fermionic spectral correlation function C+(w)."""
         w_arr = np.atleast_1d(w)
         f_w = 1.0 / (1.0 + np.exp(np.clip(self.beta * (w_arr - self.mu), -100, 100)))
         c_w = (1.0 / np.pi) * self.J(w_arr) * f_w
+        return c_w[0] if np.isscalar(w) else c_w
+
+    def iA4_Cw(self, w):
+        """Fermionic spectral correlation function C+(w) for the iA4 approximation of F(w)"""
+        if self.Jw_pol is None: raise RuntimeError("Spectral density not set")
+        if self.F_pol is None: raise RuntimeError("Fermi pole function decomposition not set")
+        w_arr = np.atleast_1d(w)
+        Jw = self.J(w_arr)
+        Fw_mu = self.F(w_arr-self.mu)
+        c_w_class=0
+        c_w_QS=Jw*(w_arr-self.mu)*Fw_mu/np.pi
+        c_w_QF=Jw/(2*np.pi)
+        c_w = c_w_class - c_w_QS + c_w_QF
         return c_w[0] if np.isscalar(w) else c_w
     
 if __name__ == '__main__':
@@ -310,7 +323,7 @@ if __name__ == '__main__':
     kap_mats, gam_mats, _ = bcf.compute_mats_infin_bcf(K=K)
     c_mats = np.sum(kap_mats[:, None] * np.exp(-gam_mats[:, None] * t[None, :]), axis=0)
     #  Exact Direct Grid Integration
-    c_exact = bcf.exact_bcf_Ct(t)
+    c_exact = bcf.exact_Ct(t)
     # --------------------------------------------------
 
     # Plotting
@@ -335,8 +348,19 @@ if __name__ == '__main__':
     ax2.grid(True, alpha=0.3)
 
     plt.tight_layout()
+    # plt.show()
+
+
+    #frequency-domain testing
+    w_arr=np.linspace(-100,100,1000)
+    # Plotting
+    fig, ax = plt.subplots(1, 1, figsize=(12, 4.5))
+    ax.plot(w_arr,bcf.iA4_Cw(w_arr),label='iA4')
+    ax.plot(w_arr,bcf.exact_Cw(w_arr),label='exact')
+    plt.legend()
+    plt.tight_layout()
     plt.show()
-    exit()
+
 
 
     

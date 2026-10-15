@@ -97,6 +97,16 @@ class BoseBCF:
         w_arr = np.atleast_1d(w)
         result = np.sum(self.Jw_res[:, None] / (w_arr[None, :] - self.Jw_pol[:, None]), axis=0)
         return result[0] if np.isscalar(w) else result
+
+    def J_over_w(self, w):
+        """Compute J(w)/w analytically using pole expansion (removes w=0 divergence)."""
+        if self.Jw_pol is None:
+            raise RuntimeError("Spectral density not set")
+        w_arr = np.atleast_1d(w)
+        # Modified residues r_k' = r_k / z_k
+        scaled_res = self.Jw_res / self.Jw_pol
+        result = np.sum(scaled_res[:, None] / (w_arr[None, :] - self.Jw_pol[:, None]),axis=0)
+        return result[0] if np.isscalar(w) else result
     
     def Rg(self, w):
         if self.Rg_pol is None: raise RuntimeError("Spectral density not set")
@@ -223,7 +233,7 @@ class BoseBCF:
 
         return kap,gam,zeta
 
-    def exact_bcf_Ct(self, t, w_cutoff=1000.0, n_pts=20000, tol=1e-6,max_iter=8):
+    def exact_Ct(self, t, w_cutoff=1000.0, n_pts=20000, tol=1e-6,max_iter=8):
         """Compute exact bosonic C(t) via direct grid integration."""
         t_arr = np.atleast_1d(t)
         max_pole_mag = np.max(np.abs(self.Jw_pol_pos)) if getattr(self, 'Jw_pol_pos', None) is not None else 10.0
@@ -235,7 +245,7 @@ class BoseBCF:
             # Uniform frequency grid excluding endpoint for exact FFT periodicity
             w = np.linspace(-w_cut, w_cut, n_pts, endpoint=False)
             # Evaluate C+(w)
-            Cw = self.exact_bcf_Cw(w)
+            Cw = self.exact_Cw(w)
             # Natural FFT time grid: dt = pi / w_cut
             dt = np.pi / w_cut
             t_fft = np.arange(n_pts) * dt
@@ -252,7 +262,7 @@ class BoseBCF:
             n_pts *= 2  # Double grid density (halves d_omega)
         return c_curr[0] if np.isscalar(t) else c_curr
 
-    def exact_bcf_Cw(self, w):
+    def exact_Cw(self, w):
         """Compute exact bosonic spectral correlation function C(w)."""
         w_arr = np.atleast_1d(w)
         beta_w = np.clip(self.beta * w_arr, -100, 100)
@@ -262,15 +272,29 @@ class BoseBCF:
         c_w = (1.0 / np.pi) * self.J(w_arr) * bose_factor
         return c_w[0] if np.isscalar(w) else c_w
 
+    def iA4_Cw(self, w):
+        """Bosonic spectral correlation function C(w) for the iA4 approximation of the Rg"""
+        if self.Jw_pol is None: raise RuntimeError("Spectral density not set")
+        if self.Rg_pol is None: raise RuntimeError("Rg decomposition not set")
+        w_arr = np.atleast_1d(w)
+        Jw = self.J(w_arr)
+        J0w= self.J_over_w(w_arr)
+        Rg = self.Rg(w_arr)
+        c_w_class=J0w/(np.pi*self.beta)
+        c_w_QS=Jw*w_arr*Rg/np.pi
+        c_w_QF=Jw/(2*np.pi)
+        c_w = c_w_class + c_w_QS + c_w_QF
+        return c_w[0] if np.isscalar(w) else c_w
+
 if __name__ == '__main__':
     # Initialize object
     beta=10
-    K=4
+    K=2
 
     # set Jw (Debye bath)
     bcf = BoseBCF(beta=beta)
-    eta_DL=2
-    gam_DL=2
+    eta_DL=1
+    gam_DL=1
     Jw_pos_residues = [eta_DL*gam_DL/2]
     Jw_pos_poles=[1.j*gam_DL]
     bcf.set_Jw(Jw_pos_poles, Jw_pos_residues)
@@ -282,6 +306,8 @@ if __name__ == '__main__':
     bcf.set_Rg_lorentzian_form(eta,k)
 
 
+    #time-domain testing
+
     # --------------------------------------------------
     # Pole-Residue Expansion using A4
     t = np.linspace(0.01, 5.0, 200)
@@ -291,7 +317,7 @@ if __name__ == '__main__':
     kap_mats, gam_mats, _ = bcf.compute_mats_infin_bcf(K=K)
     c_mats = np.sum(kap_mats[:, None] * np.exp(-gam_mats[:, None] * t[None, :]), axis=0)
     # Exact Direct Grid Integration
-    c_exact = bcf.exact_bcf_Ct(t)
+    c_exact = bcf.exact_Ct(t)
     # --------------------------------------------------
 
 
@@ -315,7 +341,16 @@ if __name__ == '__main__':
     ax2.set_title('Imaginary Part (Quantum Response)')
     ax2.legend()
     ax2.grid(True, alpha=0.3)
+    plt.tight_layout()
 
+
+    #frequency-domain testing
+    w_arr=np.linspace(-100,100,1000)
+    # Plotting
+    fig, ax = plt.subplots(1, 1, figsize=(12, 4.5))
+    ax.plot(w_arr,bcf.iA4_Cw(w_arr),label='iA4')
+    ax.plot(w_arr,bcf.exact_Cw(w_arr),label='exact')
+    plt.legend()
     plt.tight_layout()
     plt.show()
 
