@@ -186,21 +186,25 @@ class FermiBCF:
         if self.F_pol is None: raise RuntimeError("F decomposition not set")
 
         # Find the frequencies and the Masks for the Jw and F coeffs
-        gam=-1j*np.concatenate([self.Jw_pol_pos,self.F_pol_pos+self.mu])
+        gam_plus=-1j*np.concatenate([self.Jw_pol_pos,self.F_pol_pos+self.mu])
+        gam_mnus=np.conj(gam_plus)
         n_Jw=len(self.Jw_pol_pos)
         Jw_idx = np.arange(n_Jw)
 
         # Find the prefactors [more difficult...]
-        kap=np.zeros_like(gam,dtype=complex)
+        kap_plus=np.zeros_like(gam_plus,dtype=complex)
+        kap_mnus=np.zeros_like(gam_mnus,dtype=complex)
         for indx,(Jw_pol_pos_i,Jw_res_pos_i) in enumerate(zip(self.Jw_pol_pos,self.Jw_res_pos)):
-            kap[indx] =  1.j*Jw_res_pos_i*(1 - 2*(Jw_pol_pos_i-self.mu)*(self.evaluate(self.F_res,self.F_pol,Jw_pol_pos_i-self.mu)+self.F_con))
+            kap_plus[indx] =  1.j*Jw_res_pos_i*(1 - 2*(Jw_pol_pos_i-self.mu)*(self.evaluate(self.F_res,self.F_pol,Jw_pol_pos_i-self.mu)+self.F_con))
+            kap_mnus[indx] =  np.conj(1.j*Jw_res_pos_i*(1 + 2*(Jw_pol_pos_i-self.mu)*(self.evaluate(self.F_res,self.F_pol,Jw_pol_pos_i-self.mu)+self.F_con)))
         
         for indx,(F_pol_pos_i,F_res_pos_i) in enumerate(zip(self.F_pol_pos,self.F_res_pos)):
-            kap[indx+n_Jw] = -2.j * F_res_pos_i * F_pol_pos_i* self.evaluate(self.Jw_res,self.Jw_pol,F_pol_pos_i+self.mu)
+            kap_plus[indx+n_Jw] = -2.j * F_res_pos_i * F_pol_pos_i* self.evaluate(self.Jw_res,self.Jw_pol,F_pol_pos_i+self.mu)
+            kap_mnus[indx+n_Jw] = np.conj(2.j * F_res_pos_i * F_pol_pos_i* self.evaluate(self.Jw_res,self.Jw_pol,F_pol_pos_i+self.mu))
          
         zeta=-2*self.F_con*np.sum(self.Jw_res_pos+self.Jw_res_pos.conj())
 
-        return kap, gam, zeta
+        return kap_plus, gam_plus, zeta #need to add the others in a nice packaging
 
     
     def compute_mats_infin_bcf(self, K):
@@ -216,7 +220,7 @@ class FermiBCF:
         gam = np.concatenate([-1j * self.Jw_pol_pos, vns - 1j * self.mu])
         n_Jw = len(self.Jw_pol_pos)
 
-        # 3. Expansion prefactors
+        # Expansion prefactors
         kap = np.zeros_like(gam, dtype=complex)
 
         # Bath modes: c_j = 2i * r_j * f(p_j - \mu) = i * r_j * [1 - tanh(\beta(p_j - \mu)/2)]
