@@ -127,3 +127,24 @@
     #     for m in methods:
     #         self.converge_dynamics(m, rms_tol=rms_tol, max_abs_tol=max_abs_tol)
     #     return {m: self.results[m]['heom'] for m in methods}
+
+    #  def plot_dynamics(self, save_path=None, show=True):
+    #         """Converged <σ_z>(t) of each method, same look as dynamics_sim's
+    #         converged_plots.pdf."""
+    #         with plt.rc_context(self.PAPER_RC):
+    #             fig, ax = plt.subplots(figsize=(3.4, 2.6))
+    #             for m, r in self.results.items():
+    #                 h = r.get('heom')
+    #                 if h:
+    #                     ax.plot(h['t'], h['sz'], **self.DYN_STYLES[m])
+    #             ax.set_xlabel(r"$t$")
+    #             ax.set_ylabel(r"$\langle \sigma_z(t) \rangle$")
+    #             ax.legend(frameon=False, loc="upper right", handlelength=2.5)
+    #             fig.tight_layout()
+    #             if save_path:
+    #                 fig.savefig(save_path, bbox_inches="tight")
+    #             if show:
+    #                 plt.show()
+    #             else:
+    #                 plt.close(fig)
+    #         return fig

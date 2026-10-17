@@ -365,7 +365,8 @@ class TCFConvergence:
 
     # The actual driver for the TCF and dynamics
 
-    def run(self, methods=('aaa', 'a4', 'pade'), target_tol=1e-3):
+    def run(self, method='a4', target_tol=1e-3):
+       
         # Set to True for dynamics
 
         self.target_tol = target_tol
@@ -375,18 +376,19 @@ class TCFConvergence:
               f"({self.w_ref.size} pts, Δω={self.w_ref[1]-self.w_ref[0]:.4g})")
         print(f"\n{'='*16} TCF L2 convergence (target {target_tol:.1e}) {'='*16}")
 
-        for m in methods:
-            if m == 'aaa':
-                r = self._joint_loop('aaa', self.fit_aaa, self.w_ref, self.S_ref, target_tol)
-            elif m == 'a4':
-                r = self._joint_loop('a4', self.fit_a4, self.w_ref, self.S_ref, target_tol)
-            elif m == 'pade':
-                r = self._order_loop('pade', self.fit_pade, self.w_ref, self.S_ref, target_tol)
-            elif m == 'matsubara':
-                r = self._order_loop('matsubara', self.fit_matsubara, self.w_ref, self.S_ref, target_tol)
-            else: # so nothing is not passed
-                raise ValueError(f"Unknown method {m!r}; choose from {list(METHOD_LABELS)}")
-            self.results[m] = r
+        # dictionary for which fit function / looping method to use
+        DISPATCH = {
+        'aaa':       (self._joint_loop, self.fit_aaa),
+        'a4':        (self._joint_loop, self.fit_a4),
+        'pade':      (self._order_loop, self.fit_pade),
+        'matsubara': (self._order_loop, self.fit_matsubara),}
+        if method not in DISPATCH:
+            raise ValueError(f"Unknown method {method!r}; choose from {list(DISPATCH)}")
+
+        loop_fn, fit_fn = DISPATCH[method]
+        # though we are not looping anymore over methods, we keep the same structure
+        self.results[method] = loop_fn(method, fit_fn, self.w_ref, self.S_ref, target_tol)
+        
 
         self.print_summary()
 
@@ -588,26 +590,7 @@ class TCFConvergence:
         'matsubara': dict(label="Matsubara", linestyle="-.",             linewidth=1.2, color="#0072B2", zorder=2),
     }
 
-    def plot_dynamics(self, save_path=None, show=True):
-        """Converged <σ_z>(t) of each method, same look as dynamics_sim's
-        converged_plots.pdf."""
-        with plt.rc_context(self.PAPER_RC):
-            fig, ax = plt.subplots(figsize=(3.4, 2.6))
-            for m, r in self.results.items():
-                h = r.get('heom')
-                if h:
-                    ax.plot(h['t'], h['sz'], **self.DYN_STYLES[m])
-            ax.set_xlabel(r"$t$")
-            ax.set_ylabel(r"$\langle \sigma_z(t) \rangle$")
-            ax.legend(frameon=False, loc="upper right", handlelength=2.5)
-            fig.tight_layout()
-            if save_path:
-                fig.savefig(save_path, bbox_inches="tight")
-            if show:
-                plt.show()
-            else:
-                plt.close(fig)
-        return fig
+   
 
 
 def main():
@@ -620,14 +603,14 @@ def main():
         n_poles=1,
         # tm_poles=[(p, Ω, Γ)],    for spectral_density='tannor_meier'
     )
-    methods = ('aaa', 'a4')#, 'pade', 'matsubara')
+    method = 'a4'#, 'pade', 'matsubara')
     target_tol        = 1e-3   
     # --------------------------------------------
 
 
     # Suppress all intermediate iteration and HEOM prints
     with contextlib.redirect_stdout(io.StringIO()):
-        conv.run(methods=methods, target_tol=target_tol)
+        conv.run(method=method, target_tol=target_tol)
 
     # Only print the final summary table
     conv.print_summary()
