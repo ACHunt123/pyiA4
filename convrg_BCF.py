@@ -45,15 +45,17 @@ class TCFConvergence:
         self.spectral_density = spectral_density
         self.tm_poles = kwargs.pop('tm_poles', [])   # [(p, Ω, Γ), ...]
         self.trapz = getattr(np, 'trapezoid', getattr(np, 'trapz', None)) #backwards-compatible numpy trapz
-        self.params = {
+        default_params = {
             'beta': 1.0,
-            'eta': 1.0,
-            'gamma': 1.0,
-            'n_poles': 1,
-            'omega_c': 1.0,        # exp_ohmic cutoff
-            'jw_max_terms': 30,    # exp_ohmic: AAA terms for the pole fit
-            'jw_omega_lim': 200.0, # exp_ohmic: pole-fit window
-            'jw_N_support': 20000,
+            # 'eta': 1.0,
+            # 'gamma': 1.0,
+            # 'n_poles': 1,
+            # 'omega_c': 1.0,        # exp_ohmic cutoff
+            # 'jw_max_terms': 30,    # exp_ohmic: AAA terms for the pole fit
+            # 'jw_omega_lim': 200.0, # exp_ohmic: pole-fit window
+            # 'jw_N_support': 20000,
+            'Jw_pos_residues': [1/2],
+            'Jw_pos_poles':[1.j],
             'omega_lim': 100.0,     # starting AAA/A4 support window
             'omega_ref_max': 500.0,
             'N_ref_min': 5000,
@@ -61,7 +63,8 @@ class TCFConvergence:
             'pade_variant': 'NoN', # 'NoN' or 'Nm1oN'
             'quiet': True,
         }
-        self.params.update(kwargs)
+        self.params=default_params
+        self.params.update(kwargs) #add the inputs
 
         # Convergence controls
         self.loop = {
@@ -71,54 +74,53 @@ class TCFConvergence:
             'matsubara': dict(K0=1, DK=1, K_MAX=200),
             'OMEGA_MAX': 5000.0,
             'OMEGA_GROW': 1.5,
-            'MAX_ITER': 80,
-        }
+            'MAX_ITER': 80,}
 
         self.results = {}
         self._build_bath()
 
     def _j_analytic(self, w):
-        # Analytic Spectral density. For baths without analytic pole structure
-        p = self.params
-        w = np.real(np.asarray(w, dtype=complex))
-        if self.spectral_density == 'exp_ohmic':
-            return p['eta'] * w * np.exp(-np.abs(w) / p['omega_c'])
+    #     # Analytic Spectral density. For baths without analytic pole structure
+    #     p = self.params
+    #     w = np.real(np.asarray(w, dtype=complex))
+    #     if self.spectral_density == 'exp_ohmic':
+    #         return p['eta'] * w * np.exp(-np.abs(w) / p['omega_c'])
         return np.real(self.bcf.J(w))
 
-    def _jw_poles_residues(self):
-        p = self.params
-        sd = self.spectral_density
-        poles, residues = [], []
+    # def _jw_poles_residues(self):
+    #     p = self.params
+    #     sd = self.spectral_density
+    #     poles, residues = [], []
 
-        if sd == 'tannor_meier':
-            for p_l, Omega_l, Gamma_l in self.tm_poles:
-                r = p_l / (8j * Omega_l * Gamma_l)
-                poles += [Omega_l + 1j * Gamma_l, -Omega_l + 1j * Gamma_l]
-                residues += [r, -r]
+    #     if sd == 'tannor_meier':
+    #         for p_l, Omega_l, Gamma_l in self.tm_poles:
+    #             r = p_l / (8j * Omega_l * Gamma_l)
+    #             poles += [Omega_l + 1j * Gamma_l, -Omega_l + 1j * Gamma_l]
+    #             residues += [r, -r]
 
-        elif sd == 'exp_ohmic':
-            # No finite pole set: rational fit of the spectral density with PyiA4's WeightedAAA
-            w = np.linspace(-p['jw_omega_lim'], p['jw_omega_lim'], p['jw_N_support'])
-            r = WeightedAAA(w, self._j_analytic(w), rtol=0, mmax=p['jw_max_terms'])
-            z, xi = r.poles(), r.residues()
-            keep = (np.imag(z) > 1e-10) & (np.abs(xi) > 1e-10) \
-                   & np.isfinite(z) & np.isfinite(xi)
-            poles, residues = list(z[keep]), list(xi[keep])
+    #     elif sd == 'exp_ohmic':
+    #         # No finite pole set: rational fit of the spectral density with PyiA4's WeightedAAA
+    #         w = np.linspace(-p['jw_omega_lim'], p['jw_omega_lim'], p['jw_N_support'])
+    #         r = WeightedAAA(w, self._j_analytic(w), rtol=0, mmax=p['jw_max_terms'])
+    #         z, xi = r.poles(), r.residues()
+    #         keep = (np.imag(z) > 1e-10) & (np.abs(xi) > 1e-10) \
+    #                & np.isfinite(z) & np.isfinite(xi)
+    #         poles, residues = list(z[keep]), list(xi[keep])
 
-        elif sd == 'drude_lorentz':
-            for i in range(1, p['n_poles'] + 1):
-                gi = p['gamma'] / i
-                poles.append(1j * gi)
-                residues.append(p['eta'] * gi / 2.0)
-        # If no spectral density specified then raise an error
-        else:
-            raise ValueError(f"Unknown spectral_density {sd!r}")
+    #     elif sd == 'drude_lorentz':
+    #         for i in range(1, p['n_poles'] + 1):
+    #             gi = p['gamma'] / i
+    #             poles.append(1j * gi)
+    #             residues.append(p['eta'] * gi / 2.0)
+    #     # If no spectral density specified then raise an error
+    #     else:
+    #         raise ValueError(f"Unknown spectral_density {sd!r}")
 
-        return poles, residues
+    #     return poles, residues
 
     def _build_bath(self):
         # build the bath using BoseBCF
-        self.jw_poles, self.jw_residues = self._jw_poles_residues()
+        self.jw_poles, self.jw_residues = self.params['Jw_pos_poles'], self.params['Jw_pos_residues']
         self.bcf = BoseBCF(beta=self.params['beta'])
         self.bcf.set_Jw(self.jw_poles, self.jw_residues)
 
@@ -251,7 +253,8 @@ class TCFConvergence:
             return dict(C=out[0], gam=out[1], zeta=out[2], W=out[3], N=out[4],
                         K=K, omega_lim=w, S=S, ok=ok)
 
-        omega_lim = max(self.params['omega_lim'], 15.0 * self.params['gamma'])
+        # omega_lim = max(self.params['omega_lim'], 15.0 * self.params['gamma'])
+        omega_lim = self.params['omega_lim']#, 15.0 * self.params['gamma'])
         cur = fit(ctl['K0'], omega_lim)
         cur['err'] = diff(cur['S'], S_ref)
         best = dict(cur)
@@ -596,12 +599,9 @@ class TCFConvergence:
 def main():
 
     conv = TCFConvergence(
-        spectral_density='drude_lorentz',
         beta=10.0,
-        eta=1.0,
-        gamma=1.0,
-        n_poles=1,
-        # tm_poles=[(p, Ω, Γ)],    for spectral_density='tannor_meier'
+        Jw_pos_residues=[1/2],
+        Jw_pos_poles=[1.j],
     )
     method = 'a4'#, 'pade', 'matsubara')
     target_tol        = 1e-3   
