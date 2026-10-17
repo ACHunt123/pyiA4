@@ -752,23 +752,28 @@ def main():
 
     conv = TCFConvergence(
         spectral_density='drude_lorentz',
-        beta=100.0,
+        beta=10.0,
         eta=1.0,
         gamma=1.0,
         n_poles=1,
         # tm_poles=[(p, Ω, Γ)],    for spectral_density='tannor_meier'
     )
-    methods = ('aaa', 'a4', 'pade', 'matsubara')
+    methods = ('aaa', 'a4')#, 'pade', 'matsubara')
     target_tol        = 1e-3   
     converge_dynamics = False 
     rms_tol           = 1e-3    
     max_abs_tol       = 5e-3    
     # --------------------------------------------
 
-    conv.run(methods=methods, target_tol=target_tol,
-             converge_dynamics=converge_dynamics,
-             rms_tol=rms_tol, max_abs_tol=max_abs_tol)
-    print('done')
+
+    # Suppress all intermediate iteration and HEOM prints
+    with contextlib.redirect_stdout(io.StringIO()):
+        conv.run(methods=methods, target_tol=target_tol,
+                 converge_dynamics=converge_dynamics,
+                 rms_tol=rms_tol, max_abs_tol=max_abs_tol)
+
+    # Only print the final summary table
+    conv.print_summary()
     # conv.save_all(show=False)
 
 
