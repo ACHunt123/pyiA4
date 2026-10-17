@@ -60,12 +60,6 @@ class TCFConvergence:
             'N_ref_max': 50000,
             'pade_variant': 'NoN', # 'NoN' or 'Nm1oN'
             'quiet': True,
-            # TLS system + starting HEOM settings
-            'Delta': 1.0,
-            'eps': 0.0,
-            'tmax': 10.0,
-            'dt': 0.01,            # starting dt (halved until converged)
-            'L': 4,                # starting hierarchy depth (raised until converged)
         }
         self.params.update(kwargs)
 
@@ -371,9 +365,7 @@ class TCFConvergence:
 
     # The actual driver for the TCF and dynamics
 
-    def run(self, methods=('aaa', 'a4', 'pade'), target_tol=1e-3,
-            # converge_dynamics=False,
-              rms_tol=1e-3, max_abs_tol=5e-3):
+    def run(self, methods=('aaa', 'a4', 'pade'), target_tol=1e-3):
         # Set to True for dynamics
 
         self.target_tol = target_tol
@@ -397,8 +389,7 @@ class TCFConvergence:
             self.results[m] = r
 
         self.print_summary()
-        # if converge_dynamics:
-        #     self.run_dynamics(rms_tol=rms_tol, max_abs_tol=max_abs_tol)
+
         return self.results
 
     
@@ -631,16 +622,12 @@ def main():
     )
     methods = ('aaa', 'a4')#, 'pade', 'matsubara')
     target_tol        = 1e-3   
-    converge_dynamics = False 
-    rms_tol           = 1e-3    
-    max_abs_tol       = 5e-3    
     # --------------------------------------------
 
 
     # Suppress all intermediate iteration and HEOM prints
     with contextlib.redirect_stdout(io.StringIO()):
-        conv.run(methods=methods, target_tol=target_tol,
-                 rms_tol=rms_tol, max_abs_tol=max_abs_tol)
+        conv.run(methods=methods, target_tol=target_tol)
 
     # Only print the final summary table
     conv.print_summary()
