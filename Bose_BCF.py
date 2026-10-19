@@ -263,14 +263,17 @@ class BoseBCF:
         return c_curr[0] if np.isscalar(t) else c_curr
 
     def exact_Cw(self, w):
-        """Compute exact bosonic spectral correlation function C(w)."""
-        w_arr = np.atleast_1d(w)
+        """Compute exact bosonic spectral correlation function C(w) 
+        much improved by KGN"""
+        w_arr = np.asarray(w, dtype=float)
         beta_w = np.clip(self.beta * w_arr, -100, 100)
         denom = -np.expm1(-beta_w)
         denom[np.abs(beta_w) < 1e-10] = 1e-10  # Prevent 0/0 division at w = 0
         bose_factor = 1.0 / denom
-        c_w = (1.0 / np.pi) * self.J(w_arr) * bose_factor
-        return c_w[0] if np.isscalar(w) else c_w
+        c_w = (1.0 / np.pi) * np.real(self.J(w_arr)) * bose_factor
+        c_w0 = (1.0 / np.pi) * (np.real(self.J_over_w(w_arr)) / self.beta + 0.5 * np.real(self.J(w_arr)))
+        result = np.where(np.abs(self.beta * w_arr) < 1e-6, c_w0, c_w) #use the Taylor expansion at small w
+        return result[0] if np.isscalar(w) else result
 
     def iA4_Cw(self, w):
         """Bosonic spectral correlation function C(w) for the iA4 approximation of the Rg"""

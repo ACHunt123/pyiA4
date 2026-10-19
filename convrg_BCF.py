@@ -12,6 +12,7 @@ import matplotlib.pyplot as plt
 
 from PyiA4 import iA4Decomposition         
 from Bose_BCF import BoseBCF               
+from Fermi_BCF import FermiBCF               
 from utils.wAAA import WeightedAAA         
 from utils.Pade import padeNoN, padeNm1oN
 
@@ -45,6 +46,7 @@ class TCFConvergence:
         self.trapz = getattr(np, 'trapezoid', getattr(np, 'trapz', None)) #backwards-compatible numpy trapz
         default_params = {
             'beta': 1.0,
+            'distribution': 'Bose',
             'Jw_pos_residues': [1/2],
             'Jw_pos_poles':[1.j],
             'omega_lim': 100.0,     # starting AAA/A4 support window
@@ -67,33 +69,17 @@ class TCFConvergence:
             'OMEGA_GROW': 1.5,
             'MAX_ITER': 80,}
 
-        self.results = {}
-        self._build_bath()
+        self._build_bath(self.params['distribution'])
+        self.results={}
 
-    def _j_analytic(self, w):
-        return np.real(self.bcf.J(w))
 
-    def _build_bath(self):
-        # build the bath using BoseBCF
-        self.jw_poles, self.jw_residues = self.params['Jw_pos_poles'], self.params['Jw_pos_residues']
-        self.bcf = BoseBCF(beta=self.params['beta'])
-        self.bcf.set_Jw(self.jw_poles, self.jw_residues)
+    def _build_bath(self,distribution='Bose'):
+        # build the bath ONCE
+        BCF = {'Bose': BoseBCF,'Fermi': FermiBCF,}
+        self.bcf = BCF[distribution](beta=self.params['beta'])
+        self.bcf.set_Jw(self.params['Jw_pos_poles'], self.params['Jw_pos_residues'])
+        return
 
-    def _new_bcf(self):
-        bcf = BoseBCF(beta=self.params['beta'])
-        bcf.set_Jw(self.jw_poles, self.jw_residues)
-        return bcf
-
-    def sbeta_exact(self, w):
-        # Calculate the exact form of S_beta
-        beta = self.params['beta']
-        w = np.asarray(w, dtype=float)
-        small = np.abs(beta * w) < 1e-6
-        
-        S = 2.0 * np.pi * np.real(self.bcf.exact_Cw(w))
-        S0 = 2.0 * np.real(self.bcf.J_over_w(w)) / beta + np.real(self.bcf.J(w)) # small w limit (I think you need this because of the way it is computed in PyiA4)
-        # the np.real is just to set the data type as real
-        return np.where(small, S0, S)
 
     @staticmethod
     def sbeta_fitted(C_ks, gam_ks, w, zeta=0.0):
@@ -117,7 +103,7 @@ class TCFConvergence:
         N = self._n_support(omega_lim)
         w = np.linspace(-omega_lim, omega_lim, N)
         with _quiet(self.params['quiet']):
-            r = WeightedAAA(w, self.sbeta_exact(w), rtol=0, mmax=K, weights=None)
+            r = WeightedAAA(w, self.bcf.exact_Cw(w)*2*np.pi, rtol=0, mmax=K, weights=None)
         z, xi = r.poles(), r.residues()
         zeta = np.real(np.sum(r.w_bary * r.f_supp) / np.sum(r.w_bary))  # r(infty)
 
@@ -137,22 +123,20 @@ class TCFConvergence:
         p = self.params
         N = self._n_support(omega_lim)
         with _quiet(p['quiet']): # the outputs were a bit superfluous
-            a4 = iA4Decomposition(beta=p['beta'], J_func=self._j_analytic, K=K,
+            a4 = iA4Decomposition(beta=p['beta'], J_func=self.bcf.J, K=K,
                                   w_max=omega_lim, N_support=N // 2 + 1,
                                   distribution='Bose')
             eta_n, k_n = a4.compute(doplot=False)
-        bcf = self._new_bcf()
-        bcf.set_Rg_lorentzian_form(eta_n, k_n)
-        C_ks, gam_ks, zeta = bcf.compute_bcf()
+        self.bcf.set_Rg_lorentzian_form(eta_n, k_n)
+        C_ks, gam_ks, zeta = self.bcf.compute_bcf()
         return C_ks, gam_ks, zeta, len(C_ks), N
 
     def fit_pade(self, N_pade, omega_lim=None):
         variant = self.params['pade_variant']
         pade = padeNm1oN if variant == 'Nm1oN' else padeNoN
         eta_n, k_n = pade(N_pade, beta=self.params['beta'])
-        bcf = self._new_bcf()
-        bcf.set_Rg_lorentzian_form(eta_n, k_n)
-        C_ks, gam_ks, zeta = bcf.compute_bcf()
+        self.bcf.set_Rg_lorentzian_form(eta_n, k_n)
+        C_ks, gam_ks, zeta = self.bcf.compute_bcf()
         keep = np.abs(C_ks) > 1e-15
         return C_ks[keep], gam_ks[keep], zeta, int(keep.sum()), None
 
@@ -312,6 +296,8 @@ class TCFConvergence:
             'converged': converged, 'error_history': history,
         }
         tag = "" if converged else "  (best found, NOT converged)"
+        if method in ('a4', 'pade') and hasattr(best, 'eta_n'): #update the BCF object to the best
+            self.bcf.set_Rg_lorentzian_form(best['eta_n'], best['k_n'])
         print(f"{METHOD_LABELS[method]} final: W={res['W']} K/N={res['K']} "
               f"L2={res['l2_error']:.4e}{tag}")
         return res
@@ -324,7 +310,7 @@ class TCFConvergence:
 
         self.target_tol = target_tol
         self.w_ref = self._make_ref_grid()
-        self.S_ref = self.sbeta_exact(self.w_ref)
+        self.S_ref = self.bcf.exact_Cw(self.w_ref)*2*np.pi
         print(f"[Reference] exact S_β(ω) on ω ∈ ±{self.w_ref[-1]:.3g} "
               f"({self.w_ref.size} pts, Δω={self.w_ref[1]-self.w_ref[0]:.4g})")
         print(f"\n{'='*16} TCF L2 convergence (target {target_tol:.1e}) {'='*16}")
@@ -531,21 +517,38 @@ class TCFConvergence:
 
 def main():
 
+    # conv = TCFConvergence(
+    #     beta=10.0,
+    #     Jw_pos_residues=[1/2],
+    #     Jw_pos_poles=[1.j],
+    # )
+    # method = 'a4'#, 'pade', 'matsubara')
+    # target_tol        = 1e-3   
+    # # --------------------------------------------
+
+
+    # # Suppress all intermediate iteration and HEOM prints
+    # with contextlib.redirect_stdout(io.StringIO()):
+    #     conv.run(method=method, target_tol=target_tol)
+
+    # # Only print the final summary table
+    # conv.print_summary()
+
     conv = TCFConvergence(
-        beta=10.0,
-        Jw_pos_residues=[1/2],
-        Jw_pos_poles=[1.j],
-    )
-    method = 'a4'#, 'pade', 'matsubara')
+            beta=10.0,
+            Jw_pos_residues=[1/2],
+            Jw_pos_poles=[1.j],
+        )
+    method = 'aaa'#, 'pade', 'matsubara')
     target_tol        = 1e-3   
-    # --------------------------------------------
-
-
-    # Suppress all intermediate iteration and HEOM prints
+        # --------------------------------------------
+    
+    
+        # Suppress all intermediate iteration and HEOM prints
     with contextlib.redirect_stdout(io.StringIO()):
         conv.run(method=method, target_tol=target_tol)
-
-    # Only print the final summary table
+    
+        # Only print the final summary table
     conv.print_summary()
     # conv.save_all(show=False)
 
