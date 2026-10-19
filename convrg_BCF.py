@@ -41,26 +41,17 @@ def _safe(x):
 
 class TCFConvergence:
 
-    def __init__(self, spectral_density='drude_lorentz', **kwargs):
-        self.spectral_density = spectral_density
-        self.tm_poles = kwargs.pop('tm_poles', [])   # [(p, Ω, Γ), ...]
+    def __init__(self, **kwargs):
         self.trapz = getattr(np, 'trapezoid', getattr(np, 'trapz', None)) #backwards-compatible numpy trapz
         default_params = {
             'beta': 1.0,
-            # 'eta': 1.0,
-            # 'gamma': 1.0,
-            # 'n_poles': 1,
-            # 'omega_c': 1.0,        # exp_ohmic cutoff
-            # 'jw_max_terms': 30,    # exp_ohmic: AAA terms for the pole fit
-            # 'jw_omega_lim': 200.0, # exp_ohmic: pole-fit window
-            # 'jw_N_support': 20000,
             'Jw_pos_residues': [1/2],
             'Jw_pos_poles':[1.j],
             'omega_lim': 100.0,     # starting AAA/A4 support window
             'omega_ref_max': 500.0,
-            'N_ref_min': 5000,
+            'N_ref_min': 5000,      # starting AAA/A4 number of support points
             'N_ref_max': 50000,
-            'pade_variant': 'NoN', # 'NoN' or 'Nm1oN'
+            'pade_variant': 'NoN',  # 'NoN' or 'Nm1oN'
             'quiet': True,
         }
         self.params=default_params
@@ -80,43 +71,7 @@ class TCFConvergence:
         self._build_bath()
 
     def _j_analytic(self, w):
-    #     # Analytic Spectral density. For baths without analytic pole structure
-    #     p = self.params
-    #     w = np.real(np.asarray(w, dtype=complex))
-    #     if self.spectral_density == 'exp_ohmic':
-    #         return p['eta'] * w * np.exp(-np.abs(w) / p['omega_c'])
         return np.real(self.bcf.J(w))
-
-    # def _jw_poles_residues(self):
-    #     p = self.params
-    #     sd = self.spectral_density
-    #     poles, residues = [], []
-
-    #     if sd == 'tannor_meier':
-    #         for p_l, Omega_l, Gamma_l in self.tm_poles:
-    #             r = p_l / (8j * Omega_l * Gamma_l)
-    #             poles += [Omega_l + 1j * Gamma_l, -Omega_l + 1j * Gamma_l]
-    #             residues += [r, -r]
-
-    #     elif sd == 'exp_ohmic':
-    #         # No finite pole set: rational fit of the spectral density with PyiA4's WeightedAAA
-    #         w = np.linspace(-p['jw_omega_lim'], p['jw_omega_lim'], p['jw_N_support'])
-    #         r = WeightedAAA(w, self._j_analytic(w), rtol=0, mmax=p['jw_max_terms'])
-    #         z, xi = r.poles(), r.residues()
-    #         keep = (np.imag(z) > 1e-10) & (np.abs(xi) > 1e-10) \
-    #                & np.isfinite(z) & np.isfinite(xi)
-    #         poles, residues = list(z[keep]), list(xi[keep])
-
-    #     elif sd == 'drude_lorentz':
-    #         for i in range(1, p['n_poles'] + 1):
-    #             gi = p['gamma'] / i
-    #             poles.append(1j * gi)
-    #             residues.append(p['eta'] * gi / 2.0)
-    #     # If no spectral density specified then raise an error
-    #     else:
-    #         raise ValueError(f"Unknown spectral_density {sd!r}")
-
-    #     return poles, residues
 
     def _build_bath(self):
         # build the bath using BoseBCF
@@ -134,14 +89,9 @@ class TCFConvergence:
         beta = self.params['beta']
         w = np.asarray(w, dtype=float)
         small = np.abs(beta * w) < 1e-6
-        # Fall back for the non-analytic spectral densities so it is more general
-        if self.spectral_density == 'exp_ohmic':
-            w_safe = np.where(small, 1.0, w)
-            S = 2.0 * self._j_analytic(w_safe) / (-np.expm1(-beta * w_safe))
-            S0 = 2.0 * self.params['eta'] / beta + self._j_analytic(w)
-        else:
-            S = 2.0 * np.pi * np.real(self.bcf.exact_Cw(w))
-            S0 = 2.0 * np.real(self.bcf.J_over_w(w)) / beta + np.real(self.bcf.J(w)) # small w limit (I think you need this because of the way it is computed in PyiA4)
+        
+        S = 2.0 * np.pi * np.real(self.bcf.exact_Cw(w))
+        S0 = 2.0 * np.real(self.bcf.J_over_w(w)) / beta + np.real(self.bcf.J(w)) # small w limit (I think you need this because of the way it is computed in PyiA4)
         # the np.real is just to set the data type as real
         return np.where(small, S0, S)
 
@@ -167,7 +117,7 @@ class TCFConvergence:
         N = self._n_support(omega_lim)
         w = np.linspace(-omega_lim, omega_lim, N)
         with _quiet(self.params['quiet']):
-            r = WeightedAAA(w, self.sbeta_exact(w), rtol=0, mmax=K)
+            r = WeightedAAA(w, self.sbeta_exact(w), rtol=0, mmax=K, weights=None)
         z, xi = r.poles(), r.residues()
         zeta = np.real(np.sum(r.w_bary * r.f_supp) / np.sum(r.w_bary))  # r(infty)
 
@@ -415,23 +365,6 @@ class TCFConvergence:
             print(f"{label:<12}" + "".join(f"| {v:<14}" for v in row))
         print("=" * (12 + 16 * len(ms)) + "\n")
 
-    def run_name(self, prefix="TCF_convergence"):
-        p = self.params
-        sd = self.spectral_density
-        parts = [prefix, f"beta{_safe(p['beta'])}", sd]
-        if sd == 'drude_lorentz':
-            parts += [f"eta{_safe(p['eta'])}", f"gamma{_safe(p['gamma'])}",
-                      f"npoles{p['n_poles']}"]
-        elif sd == 'exp_ohmic':
-            parts += [f"eta{_safe(p['eta'])}", f"omegac{_safe(p['omega_c'])}"]
-        elif sd == 'tannor_meier':
-            parts += [f"tm{i}_p{_safe(a)}_O{_safe(O)}_G{_safe(G)}"
-                      for i, (a, O, G) in enumerate(self.tm_poles)]
-        parts.append(f"tol{self.target_tol:.0e}".replace("-", "m"))
-        if any('heom' in r for r in self.results.values()):
-            parts += [f"Delta{_safe(p['Delta'])}", f"eps{_safe(p['eps'])}",
-                      f"tmax{_safe(p['tmax'])}", f"rms{self.rms_tol:.0e}".replace("-", "m")]
-        return "_".join(parts)
 
 
     # Save EVERYTHING
@@ -459,12 +392,12 @@ class TCFConvergence:
                 for k in ('W', 'K', 'omega_lim', 'N_support', 'l2_error', 'converged'):
                     f.write(f"  {k:<10} = {r[k]}\n")
                 f.write(f"  zeta       = {r['zeta']}\n")
-                h = r.get('heom')
-                if h:
-                    f.write(f"  heom_dt    = {h['dt']}  (converged: {h['dt_converged']})\n")
-                    f.write(f"  heom_L     = {h['L']}  (converged: {h['L_converged']})\n")
-                    f.write(f"  heom_time  = {h['time_seconds']:.2f} s\n")
-                f.write("\n")
+                # h = r.get('heom')
+                # if h:
+                #     f.write(f"  heom_dt    = {h['dt']}  (converged: {h['dt_converged']})\n")
+                #     f.write(f"  heom_L     = {h['L']}  (converged: {h['L_converged']})\n")
+                #     f.write(f"  heom_time  = {h['time_seconds']:.2f} s\n")
+                # f.write("\n")
 
         # per-method error history + coefficients
         arrays = {'omega_ref': self.w_ref, 'S_exact': self.S_ref}
@@ -478,25 +411,25 @@ class TCFConvergence:
             arrays[f"{m}_gam"] = r['gam_ks']
             arrays[f"{m}_zeta"] = r['zeta']
             arrays[f"{m}_S_fit"] = r['S_fit']
-            h = r.get('heom')
-            if h:
-                arrays[f"{m}_t"] = h['t']
-                arrays[f"{m}_sz"] = h['sz']
-                np.savetxt(
-                    os.path.join(output_dir, f"{METHOD_LABELS[m]}_W{r['W']}_dt{_safe(h['dt'])}"
-                                             f"_L{h['L']}_dynamics.txt"),
-                    np.column_stack([h['t'], h['sz']]), header="t  sigma_z", fmt="%.10e")
-                np.savetxt(
-                    os.path.join(output_dir, f"{METHOD_LABELS[m]}_heom_history.txt"),
-                    np.array([(0 if s == 'dt' else 1, dt, L, rms, mx)
-                              for s, dt, L, rms, mx in h['history']], dtype=float).reshape(-1, 5),
-                    header="stage(0=dt,1=L)  dt  L  RMS  max", fmt=["%d", "%.6g", "%d", "%.6e", "%.6e"])
+            # h = r.get('heom')
+            # if h:
+            #     arrays[f"{m}_t"] = h['t']
+            #     arrays[f"{m}_sz"] = h['sz']
+            #     np.savetxt(
+            #         os.path.join(output_dir, f"{METHOD_LABELS[m]}_W{r['W']}_dt{_safe(h['dt'])}"
+            #                                  f"_L{h['L']}_dynamics.txt"),
+            #         np.column_stack([h['t'], h['sz']]), header="t  sigma_z", fmt="%.10e")
+            #     np.savetxt(
+            #         os.path.join(output_dir, f"{METHOD_LABELS[m]}_heom_history.txt"),
+            #         np.array([(0 if s == 'dt' else 1, dt, L, rms, mx)
+            #                   for s, dt, L, rms, mx in h['history']], dtype=float).reshape(-1, 5),
+            #         header="stage(0=dt,1=L)  dt  L  RMS  max", fmt=["%d", "%.6g", "%d", "%.6e", "%.6e"])
         np.savez_compressed(os.path.join(output_dir, "convergence_data.npz"), **arrays)
 
         self.plot(save_path=os.path.join(output_dir, f"tcf_error_vs_W_beta{self.params['beta']:g}.pdf"),
                   show=show)
-        if any('heom' in r for r in self.results.values()):
-            self.plot_dynamics(save_path=os.path.join(output_dir, "converged_plots.pdf"), show=show)
+        # if any('heom' in r for r in self.results.values()):
+        #     self.plot_dynamics(save_path=os.path.join(output_dir, "converged_plots.pdf"), show=show)
         print(f"Saved convergence outputs to {output_dir}")
         return output_dir
 
