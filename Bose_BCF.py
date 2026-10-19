@@ -9,7 +9,8 @@ class BoseBCF:
     Assumes simple poles, and that J(w) and Rg(w) also do not share any poles
     """
 
-    def __init__(self, beta):
+    def __init__(self, beta,mu=0):
+        """Added in an extra mu to make function signature the same as for Fermions"""
         self.beta = beta
         self.Jw_pol = None 
         self.Rg_pol = None

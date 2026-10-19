@@ -204,33 +204,43 @@ class FermiBCF:
          
         zeta=-2*self.F_con*np.sum(self.Jw_res_pos+self.Jw_res_pos.conj())
 
-        return kap_plus, gam_plus, zeta #need to add the others in a nice packaging
-
+        return {'+':(kap_plus, gam_plus, zeta), '-':(kap_mnus, gam_mnus, zeta)}
     
     def compute_mats_infin_bcf(self, K):
-        r"""Compute the fermionic bath correlation function C^+(t) using a 
-        Matsubara pole expansion with K thermal modes.
+        r"""Compute the fermionic bath correlation functions C^+(t) and C^-(t)
+        using a Matsubara pole expansion with K thermal modes.
         """
         if self.Jw_pol is None:
             raise RuntimeError("Spectral density not set")
 
         # Fermionic Matsubara frequencies: \nu_n = (2n - 1) * \pi / \beta
         vns = (2 * np.arange(1, K + 1) - 1) * np.pi / self.beta
-        # Decay rates: \gamma_j = -i*p_j (bath), \gamma_n = \nu_n - i*\mu (thermal)
-        gam = np.concatenate([-1j * self.Jw_pol_pos, vns - 1j * self.mu])
+        
+        # Decay rates:
+        # C^+ branch: \gamma_j^+ = -i*p_j (bath), \gamma_n^+ = \nu_n - i*\mu (thermal)
+        # C^- branch: \gamma_j^- = (\gamma_j^+)^*, \gamma_n^- = \nu_n + i*\mu
+        gam_plus = np.concatenate([-1j * self.Jw_pol_pos, vns - 1j * self.mu])
+        gam_mnus = np.conj(gam_plus)
         n_Jw = len(self.Jw_pol_pos)
 
         # Expansion prefactors
-        kap = np.zeros_like(gam, dtype=complex)
+        kap_plus = np.zeros_like(gam_plus, dtype=complex)
+        kap_mnus = np.zeros_like(gam_mnus, dtype=complex)
 
-        # Bath modes: c_j = 2i * r_j * f(p_j - \mu) = i * r_j * [1 - tanh(\beta(p_j - \mu)/2)]
-        kap[:n_Jw] = 1.j * self.Jw_res_pos * (1.0 - np.tanh(0.5 * self.beta * (self.Jw_pol_pos - self.mu)))
+        # Bath modes:
+        # c_j^+ = i * r_j * [1 - tanh(\beta(p_j - \mu)/2)]
+        # c_j^- = [i * r_j * [1 + tanh(\beta(p_j - \mu)/2)]]*
+        kap_plus[:n_Jw] = 1.j * self.Jw_res_pos * (1.0 - np.tanh(0.5 * self.beta * (self.Jw_pol_pos - self.mu)))
+        kap_mnus[:n_Jw] = np.conj(1.j * self.Jw_res_pos * (1.0 + np.tanh(0.5 * self.beta * (self.Jw_pol_pos - self.mu))))
 
-        # Thermal modes: c_n = (-2i / \beta) * J(\mu + i*\nu_n)
+        # Thermal modes:
+        # c_n^+ = (-2i / \beta) * J(\mu + i*\nu_n)
+        # c_n^- = [(+2i / \beta) * J(\mu + i*\nu_n)]*
         for indx, vn in enumerate(vns):
             w_thermal = self.mu + 1.j * vn
             Jw_val = self.evaluate(self.Jw_res, self.Jw_pol, w_thermal)
-            kap[indx + n_Jw] = (-2.j / self.beta) * Jw_val
+            kap_plus[indx + n_Jw] = (-2.j / self.beta) * Jw_val
+            kap_mnus[indx + n_Jw] = np.conj((2.j / self.beta) * Jw_val)
 
         # High-frequency tail / Ishizaki-Tanimura residual contact term:
         # k_0 = \beta/4 - (2/\beta) \sum_{n=1}^K 1/\nu_n^2
@@ -238,13 +248,15 @@ class FermiBCF:
             k0 = 0.25 * self.beta - (2.0 / self.beta) * np.sum(1.0 / vns**2)
         else:
             k0 = 0.25 * self.beta
-        zeta = -2.0 * k0 * np.sum(self.Jw_res_pos + self.Jw_res_pos.conj())
-
-        return kap, gam, zeta
+        zeta = -2.0 * k0 * np.real(np.sum(self.Jw_res_pos + np.conj(self.Jw_res_pos)))
 
 
-    def exact_Ct(self, t,  w_cutoff=1000.0, n_pts=20000,tol=1e-6, max_iter=8):
-        """Compute exact C^+(t) via Fast Fourier Transform (FFT) over C+(w).
+        return {'+':(kap_plus, gam_plus, zeta), '-':(kap_mnus, gam_mnus, zeta)}
+
+
+
+    def exact_Ct(self, t,  w_cutoff=1000.0, n_pts=20000,tol=1e-6, max_iter=8, branch='+'):
+        """Compute exact C(t) via Fast Fourier Transform (FFT) over C(w).
         Uses IFFT for O(N log N) speed and interpolates to requested time grid `t`.
         """
         t_arr = np.atleast_1d(t)
@@ -256,13 +268,17 @@ class FermiBCF:
             print(f'computing exact bcf (FFT), iteration {i+1}/{max_iter}')
             # Uniform frequency grid excluding endpoint for exact FFT periodicity
             w = np.linspace(-w_cut, w_cut, n_pts, endpoint=False)
-            # Evaluate C+(w)
-            Cw = self.exact_Cw(w)
+            # Evaluate C(w)
+            Cw = self.exact_Cw(w,branch=branch)
             # Natural FFT time grid: dt = pi / w_cut
             dt = np.pi / w_cut
             t_fft = np.arange(n_pts) * dt
-            # Inverse FFT computes integral_w C+(w) exp(+i w t) dw
-            c_fft = (2.0 * w_cut) * np.exp(-1j * w_cut * t_fft)  * np.fft.ifft(Cw)
+            if branch=='+':
+                # Inverse FFT computes integral_w C+(w) exp(+i w t) dw
+                c_fft = (2.0 * w_cut) * np.exp(-1j * w_cut * t_fft)  * np.fft.ifft(Cw)
+            elif branch=='-':
+                # FFT computes integral_w C-(w) exp(-i w t) dw
+                c_fft = (2.0 * w_cut) * np.exp(-1j * w_cut * t_fft)  * np.fft.fft(Cw)/n_pts
             # Interpolate FFT time grid to target user time grid t_arr
             c_real = np.interp(t_arr, t_fft, np.real(c_fft))
             c_imag = np.interp(t_arr, t_fft, np.imag(c_fft))
@@ -274,10 +290,15 @@ class FermiBCF:
             n_pts *= 2  # Double grid density (halves d_omega)
         return c_curr[0] if np.isscalar(t) else c_curr
     
-    def exact_Cw(self, w):
+    def exact_Cw(self, w, branch='+'):
         """Compute exact fermionic spectral correlation function C+(w)."""
         w_arr = np.atleast_1d(w)
-        f_w = 1.0 / (1.0 + np.exp(np.clip(self.beta * (w_arr - self.mu), -100, 100)))
+        if branch=='+':
+            f_w = 1.0 / (1.0 + np.exp(np.clip(self.beta * (w_arr - self.mu), -100, 100)))
+        elif branch=='-':
+            f_w = 1.0 / (1.0 + np.exp(np.clip(-self.beta * (w_arr - self.mu), -100, 100)))
+        else:
+            raise NameError ('need to select either + or - branch')
         c_w = (1.0 / np.pi) * self.J(w_arr) * f_w
         return c_w[0] if np.isscalar(w) else c_w
 
@@ -296,6 +317,7 @@ class FermiBCF:
     
 if __name__ == '__main__':
     # Initialize object
+    branch='+' #the branch to calculate
     beta=10
     K=4
     mu=2
@@ -320,14 +342,14 @@ if __name__ == '__main__':
     # --------------------------------------------------
     # Pole-Residue Expansion using A4
     t = np.linspace(0.01, 5.0, 200)
-    kap,gam,zet=bcf.compute_bcf()
+    kap,gam,zet=bcf.compute_bcf()[branch]
     c_pole = np.sum(kap[:, None] * np.exp(-gam[:, None] * t[None, :]), axis=0)
     # --------------------------------------------------
     #  Infinite Matsubara Expansion
-    kap_mats, gam_mats, _ = bcf.compute_mats_infin_bcf(K=K)
+    kap_mats, gam_mats, _ = bcf.compute_mats_infin_bcf(K=K)[branch]
     c_mats = np.sum(kap_mats[:, None] * np.exp(-gam_mats[:, None] * t[None, :]), axis=0)
     #  Exact Direct Grid Integration
-    c_exact = bcf.exact_Ct(t)
+    c_exact = bcf.exact_Ct(t,branch=branch)
     # --------------------------------------------------
 
     # Plotting
@@ -352,20 +374,21 @@ if __name__ == '__main__':
     ax2.grid(True, alpha=0.3)
 
     plt.tight_layout()
-    # plt.show()
-
-
-    #frequency-domain testing
-    w_arr=np.linspace(-100,100,1000)
-    # Plotting
-    fig, ax = plt.subplots(1, 1, figsize=(12, 4.5))
-    ax.plot(w_arr,bcf.iA4_Cw(w_arr),label='iA4')
-    ax.plot(w_arr,bcf.exact_Cw(w_arr),label='exact')
-    plt.legend()
-    plt.tight_layout()
     plt.show()
 
 
+    # #frequency-domain testing
+    # w_arr=np.linspace(-100,100,1000)
+    # # Plotting
+    # fig, ax = plt.subplots(1, 1, figsize=(12, 4.5))
+    # ax.plot(w_arr,bcf.iA4_Cw(w_arr),label='iA4')
+    # ax.plot(w_arr,bcf.exact_Cw(w_arr),label='exact')
+    # plt.legend()
+    # plt.tight_layout()
+    # plt.show()
+
+
+    # exit()
 
     
     print('Coefficients\n')
