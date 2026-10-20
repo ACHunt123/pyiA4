@@ -46,6 +46,7 @@ where the coefficients $(k_n, \eta_n)$ are obtained via rational approximation.
 ```text
 ├── Bose_BCF.py          # Calculation of Bose BCF for arbitrary J(w)
 ├── Fermi_BCF.py         # Calculation of Fermi BCF for real J(w)
+├── convrg_BCF.py        # Master convergence script for Fermionic/Bosonic iA4 + more 
 ├── example.py           # Example usage
 ├── PyiA4.py             # Improved A4 method (results can be inserted into Bose/Fermi_BCF.py as shown in their __main__'s)
 ├── README.md            # Project documentation
@@ -54,8 +55,19 @@ where the coefficients $(k_n, \eta_n)$ are obtained via rational approximation.
 ```
 
 ## Basic Usage
+To approximate a bath correlation function to a specified tolerance, create a `TCFConvergence` object, load up the spectral density from the poles in the upper-half of the complex plane, and run and plot if necessary.
 
-Create an `A4Decomposition` object by specifying the inverse temperature, number of poles, and spectral density function (hbar is set to 1). Then call `compute()` to obtain the A4 coefficients.
+```python
+from convrg_BCF import TCFConvergence
+conv = TCFConvergence(beta=1000,
+                        Jw_pos_residues=[1/2],
+                        Jw_pos_poles=[1.j],
+                        distribution='Bose')
+conv.run(method='ia4', target_tol=1e-3)
+conv.save_all()
+```
+
+To yield the decomposition of the Fermi pole function or Bosonic radius of gyration, create an `iA4Decomposition` object, specifying the inverse temperature, number of poles, and spectral density function (hbar is set to 1). Then call `compute()` to obtain the A4 coefficients.
 
 Then compute the decomposition, and plot if neccessary
 
@@ -69,4 +81,4 @@ iA4=iA4Decomposition(beta=1000,
                           N_support=10000)
 
 eta_n, k_n = iA4.compute(doplot=True)
-
+```
