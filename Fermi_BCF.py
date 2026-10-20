@@ -1,5 +1,6 @@
 import numpy as np
 import matplotlib.pyplot as plt
+from utils.wAAA import WeightedAAA         
 
 class FermiBCF:
     """
@@ -253,7 +254,87 @@ class FermiBCF:
 
         return {'+':(kap_plus, gam_plus, zeta), '-':(kap_mnus, gam_mnus, zeta)}
 
+    def compute_aaa_bcf_dan2023(self, K, w_max=100.0, n_pts=None):
+        r"""Compute the fermionic bath correlation functions C^+(t) and C^-(t)
+        using Dan et al., 2023 barycentric expansion (Eqs. 18-20).
+        Evaluates d_j using the fitted tilde representations \tilde{f}^s and \tilde{\Delta}.
 
+        I can't seem to understand how they managed to get c0 to 0 though ?!
+
+        I keep getting a nonzero one, which when added to the approximant gives the correct final answer.
+        This is clearly some sort of grid finessing that needs to be done
+        """
+        if self.Jw_pol is None:
+            raise RuntimeError("Spectral density not set")
+
+        beta, mu = self.beta, self.mu
+        # Barycentric fit of symmetric Fermi function f^s(w)
+        N = n_pts if n_pts is not None else max(2000, int(w_max * 50))
+        w_grid = np.linspace(mu - w_max, mu + w_max, N)
+        fs_grid = -0.5 * np.tanh(0.5 * beta * (w_grid - mu))
+
+        r_aaa = WeightedAAA(w_grid, fs_grid, rtol=0, mmax=K)
+        P_f_all, R_f_all = r_aaa.poles(), r_aaa.residues()
+        # Clean numerical artifact poles
+        valid = np.isfinite(P_f_all) & (np.abs(R_f_all) > 1e-12)
+        P_f_all, R_f_all = P_f_all[valid], R_f_all[valid]
+
+        # Extract asymptotic constant term c_0 = r(infty)
+        c0 = np.real(np.sum(r_aaa.w_bary * r_aaa.f_supp) / np.sum(r_aaa.w_bary))
+        print(f'\n\nc0 {c0}\n\n')
+
+
+        #  Extract ALL bath poles & residues for Delta(w) = 2 * J(w) 
+        P_g_plus = self.Jw_pol_pos
+        R_g_plus = 2.0 * self.Jw_res_pos 
+        P_g_mnus = np.conj(P_g_plus)
+        R_g_mnus = np.conj(R_g_plus)
+        P_g_all = np.concatenate([P_g_plus, P_g_mnus])
+        R_g_all = np.concatenate([R_g_plus, R_g_mnus])
+
+        # Fitted helper functions \tilde{f}^s(z) and \tilde{\Delta}(z) (Eqs. 18a,b)
+        def f_s_tilde(z):
+            z_arr = np.atleast_1d(z)
+            vals = np.sum(R_f_all[:, None] / (z_arr[None, :] - P_f_all[:, None]), axis=0) + c0 #important!!
+            return vals[0] if np.isscalar(z) else vals
+        def Delta_tilde(z):
+            z_arr = np.atleast_1d(z)
+            vals = np.sum(R_g_all[:, None] / (z_arr[None, :] - P_g_all[:, None]), axis=0)
+            return vals[0] if np.isscalar(z) else vals
+
+        if 0:
+            #plot the fit 
+            import matplotlib.pyplot as plt
+            plt.plot(w_grid ,fs_grid,label='exact')
+            plt.plot(w_grid ,f_s_tilde(w_grid),label=f'AAA, K={K}')
+            plt.legend()
+            plt.show()
+
+        # Partition Fermi poles into UHP (sigma = +) and LHP (sigma = -)
+        is_uhp = np.imag(P_f_all) > 1e-10
+        is_lhp = np.imag(P_f_all) < -1e-10
+        P_f_plus, R_f_plus = P_f_all[is_uhp], R_f_all[is_uhp]
+        P_f_mnus, R_f_mnus = P_f_all[is_lhp], R_f_all[is_lhp]
+
+        #  Construct C^+ branch (sigma = +1) via Eq. (20a,b)
+        nu_g_plus = -1j * P_g_plus
+        d_g_plus  = 1j * R_g_plus * (0.5 + f_s_tilde(P_g_plus))
+        nu_f_plus = -1j * P_f_plus
+        d_f_plus  = 1j * R_f_plus * Delta_tilde(P_f_plus)
+        gam_plus = np.concatenate([nu_g_plus, nu_f_plus])
+        kap_plus = np.concatenate([d_g_plus, d_f_plus])
+
+        # Construct C^- branch (sigma = -1) via Eq. (20a,b)
+        nu_g_mnus = 1j * P_g_mnus
+        d_g_mnus  = 1j * R_g_mnus * (-0.5 + f_s_tilde(P_g_mnus))
+        nu_f_mnus = 1j * P_f_mnus
+        d_f_mnus  = -1j * R_f_mnus * Delta_tilde(P_f_mnus)
+        gam_mnus = np.concatenate([nu_g_mnus, nu_f_mnus])
+        kap_mnus = np.concatenate([d_g_mnus, d_f_mnus])
+
+        return {'-': (kap_plus, gam_plus, 0.0), '+': (kap_mnus, gam_mnus, 0.0)}
+
+    
 
     def exact_Ct(self, t,  w_cutoff=1000.0, n_pts=20000,tol=1e-6, max_iter=8, branch='+'):
         """Compute exact C(t) via Fast Fourier Transform (FFT) over C(w).
@@ -291,7 +372,7 @@ class FermiBCF:
         return c_curr[0] if np.isscalar(t) else c_curr
     
     def exact_Cw(self, w, branch='+'):
-        """Compute exact fermionic spectral correlation function C+(w)."""
+        """Compute exact fermionic spectral correlation function C(w)."""
         w_arr = np.atleast_1d(w)
         if branch=='+':
             f_w = 1.0 / (1.0 + np.exp(np.clip(self.beta * (w_arr - self.mu), -100, 100)))
@@ -318,9 +399,9 @@ class FermiBCF:
 if __name__ == '__main__':
     # Initialize object
     branch='+' #the branch to calculate
-    beta=10
-    K=4
-    mu=2
+    beta=1
+    K=20
+    mu=0
 
     # set Jw (Debye bath)
     bcf = FermiBCF(beta=beta,mu=mu)
@@ -346,7 +427,9 @@ if __name__ == '__main__':
     c_pole = np.sum(kap[:, None] * np.exp(-gam[:, None] * t[None, :]), axis=0)
     # --------------------------------------------------
     #  Infinite Matsubara Expansion
-    kap_mats, gam_mats, _ = bcf.compute_mats_infin_bcf(K=K)[branch]
+    # kap_mats, gam_mats, _ = bcf.compute_mats_infin_bcf(K=K)[branch]
+    kap_mats, gam_mats, _ = bcf.compute_aaa_bcf_dan2023(K, w_max=100.0, n_pts=10000)[branch]
+    
     c_mats = np.sum(kap_mats[:, None] * np.exp(-gam_mats[:, None] * t[None, :]), axis=0)
     #  Exact Direct Grid Integration
     c_exact = bcf.exact_Ct(t,branch=branch)

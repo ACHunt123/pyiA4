@@ -7,8 +7,10 @@ import uuid
 import shutil
 import contextlib
 import warnings
+import logging
 # Suppress harmless fontTools timestamp warnings during PDF rendering
 warnings.filterwarnings("ignore", message=".*timestamp seems very low.*")
+logging.getLogger('fontTools').setLevel(logging.ERROR)
 import numpy as np
 import matplotlib.pyplot as plt
 
@@ -72,7 +74,23 @@ class TCFConvergence:
             'OMEGA_GROW': 1.5,
             'MAX_ITER': 80,}
 
-        self._build_bath(self.params['distribution'])
+        # build the bath 
+        dist=self.params['distribution']
+        self._build_bath(dist)
+        # generate the reference grid for comparison of results
+        self.w_ref = self._make_ref_grid()
+
+        if dist == 'Bose':
+            self.S_ref = np.real(self.bcf.exact_Cw(self.w_ref)*2*np.pi)
+        elif dist == 'Fermi':
+            self.S_ref = np.real(self.bcf.exact_Cw(self.w_ref,branch='-')*2*np.pi)
+        else:
+            raise ValueError(f"Unsupported distribution {dist!r}; choose 'Bose' or 'Fermi'")
+
+        print(f"\n[Reference] exact S_β(ω) on ω ∈ ±{self.w_ref[-1]:.3g} "
+                f"({self.w_ref.size} pts, Δω={self.w_ref[1]-self.w_ref[0]:.4g})")
+
+        # setup the results array for collecting
         self.results={}
 
 
@@ -120,16 +138,19 @@ class TCFConvergence:
             C = -1j * xi[keep]
             keep = (np.real(gam) > 1e-8) & (np.abs(C) > 1e-10)
             gam, C = gam[keep], C[keep]
+            # conjugate partners (for HEOM propagation)
+            gam_ks = np.concatenate([gam, np.conj(gam)])
+            C_ks = np.concatenate([C, np.zeros_like(C)])
+            Fermi_Dict=None
+
         elif dist=='Fermi':
-            print('not implemented yet')
-            exit()
+            Fermi_Dict = self.bcf.compute_aaa_bcf_dan2023(K,w_max=omega_lim,n_pts=N)
+            (C_ks, gam_ks, zeta) = Fermi_Dict['-'] #the Cks and gamks to be converged are the - branch
+                         
         else:
             raise ValueError(f"Unsupported distribution {dist!r}; choose 'Bose' or 'Fermi'")
 
-        # conjugate partners
-        gam_ks = np.concatenate([gam, np.conj(gam)])
-        C_ks = np.concatenate([C, np.zeros_like(C)])
-        return C_ks, gam_ks, zeta, len(C_ks), N
+        return C_ks, gam_ks, zeta, len(C_ks), N, Fermi_Dict
 
     def fit_ia4(self, K, omega_lim):
         """ ia4 fitting of BCF, implemented for both Bosons and Fermions"""
@@ -146,13 +167,15 @@ class TCFConvergence:
         if dist == 'Bose':
             self.bcf.set_Rg_lorentzian_form(eta_n, k_n)
             C_ks, gam_ks, zeta = self.bcf.compute_bcf()
+            Fermi_Dict = None
         elif dist == 'Fermi':
             self.bcf.set_F_lorentzian_form(eta_n, k_n)
-            C_ks, gam_ks, zeta = self.bcf.compute_bcf()['-']
+            Fermi_Dict = self.bcf.compute_bcf()
+            C_ks, gam_ks, zeta = Fermi_Dict['-']
         else:
             raise ValueError(f"Unsupported distribution {dist!r}; choose 'Bose' or 'Fermi'")
 
-        return C_ks, gam_ks, zeta, len(C_ks), N
+        return C_ks, gam_ks, zeta, len(C_ks), N, Fermi_Dict
 
     def fit_pade(self, N_pade, omega_lim=None):
         """ Pade fitting of BCF, implemented for only Fermions"""
@@ -164,12 +187,18 @@ class TCFConvergence:
         self.bcf.set_Rg_lorentzian_form(eta_n, k_n)
         C_ks, gam_ks, zeta = self.bcf.compute_bcf()
         keep = np.abs(C_ks) > 1e-15
-        return C_ks[keep], gam_ks[keep], zeta, int(keep.sum()), None
+        return C_ks[keep], gam_ks[keep], zeta, int(keep.sum()), None, None
 
     def fit_matsubara(self, N_mats, omega_lim=None):
         """ matsubara fitting of BCF, implemented for both Bosons and Fermions"""
-        C_ks, gam_ks, zeta = self.bcf.compute_mats_infin_bcf(N_mats)
-        return C_ks, gam_ks, zeta, len(C_ks), None
+        if self.params['distribution']=='Bose':
+            C_ks, gam_ks, zeta = self.bcf.compute_mats_infin_bcf(N_mats)
+            Fermi_Dict=None
+        elif self.params['distribution']=='Fermi':
+            Fermi_Dict = self.bcf.compute_mats_infin_bcf(N_mats)
+            (C_ks, gam_ks, zeta) = Fermi_Dict['-'] #the Cks and gamks to be converged are the - branch
+                    
+        return C_ks, gam_ks, zeta, len(C_ks), None, Fermi_Dict
 
     # CONVERGENCE LOOPS
 
@@ -187,6 +216,7 @@ class TCFConvergence:
         amp = np.max(np.abs(S_ref)) * 1000.0 + 1.0 # when the loop would reject a run
 
         def score(fit_out):
+            """ Scores either FT Bose BCF or FT Fermi (-) BCF against exact"""
             C, gam, zeta = fit_out[:3]
             S = self.sbeta_fitted(C, gam, w_ref, zeta)
             ok = np.all(np.isfinite(S)) and np.max(np.abs(S)) < amp
@@ -215,7 +245,7 @@ class TCFConvergence:
             out = fit_fn(K, w)
             S, ok = score(out)
             return dict(C=out[0], gam=out[1], zeta=out[2], W=out[3], N=out[4],
-                        K=K, omega_lim=w, S=S, ok=ok)
+                        K=K, omega_lim=w, S=S, ok=ok, Fermi_Dict=out[5])
 
         # omega_lim = max(self.params['omega_lim'], 15.0 * self.params['gamma'])
         omega_lim = self.params['omega_lim']#, 15.0 * self.params['gamma'])
@@ -317,14 +347,26 @@ class TCFConvergence:
         return self._finish(method, best, history, converged)
 
     def _finish(self, method, best, history, converged):
-        res = {
-            'method': method,
-            'C_ks': best['C'], 'gam_ks': best['gam'], 'zeta': best['zeta'],
-            'W': best['W'], 'K': best['K'],
-            'omega_lim': best['omega_lim'], 'N_support': best['N'],
-            'l2_error': best['err'], 'S_fit': best['S'],
-            'converged': converged, 'error_history': history,
-        }
+        dist = self.params['distribution']
+        if dist =='Bose':    
+            res = {
+                'method': method,
+                'C_ks': best['C'], 'gam_ks': best['gam'], 'zeta': best['zeta'],
+                'W': best['W'], 'K': best['K'],
+                'omega_lim': best['omega_lim'], 'N_support': best['N'],
+                'l2_error': best['err'], 'S_fit': best['S'],
+                'converged': converged, 'error_history': history,}
+        if dist =='Fermi': 
+            C_ks_plus,gam_ks_plus,zeta_plus=best['Fermi_Dict']['+']
+            C_ks_mnus,gam_ks_mnus,zeta_mnus=best['Fermi_Dict']['-']
+            res = {
+                'method': method,
+                'C_ks_plus': C_ks_plus, 'gam_ks_plus':gam_ks_plus, 'zeta_plus': zeta_plus,
+                'C_ks_mnus': C_ks_mnus, 'gam_ks_mnus':gam_ks_mnus, 'zeta_mnus': zeta_mnus,
+                'W': best['W'], 'K': best['K'],
+                'omega_lim': best['omega_lim'], 'N_support': best['N'],
+                'l2_error': best['err'], 'S_fit': best['S'],
+                'converged': converged, 'error_history': history,}
         tag = "" if converged else "  (best found, NOT converged)"
         if method in ('a4', 'pade') and hasattr(best, 'eta_n'): #update the BCF object to the best
             self.bcf.set_Rg_lorentzian_form(best['eta_n'], best['k_n'])
@@ -339,24 +381,10 @@ class TCFConvergence:
         return self.results
 
     def run(self, method='ia4', target_tol=1e-3):
-            # generate the reference grid for comparison of results
             self.method=method
             self.target_tol = target_tol
-            self.w_ref = self._make_ref_grid()
-            dist=self.params['distribution']
-
-            if dist == 'Bose':
-                self.S_ref = np.real(self.bcf.exact_Cw(self.w_ref)*2*np.pi)
-            elif dist == 'Fermi':
-                self.S_ref = np.real(self.bcf.exact_Cw(self.w_ref,branch='-')*2*np.pi)
-            else:
-                raise ValueError(f"Unsupported distribution {dist!r}; choose 'Bose' or 'Fermi'")
-
-            
-            print(f"\n[Reference] exact S_β(ω) on ω ∈ ±{self.w_ref[-1]:.3g} "
-                  f"({self.w_ref.size} pts, Δω={self.w_ref[1]-self.w_ref[0]:.4g})")
             print(f"\n{'='*16} TCF L2 convergence (target {target_tol:.1e}) {'='*16}")
-    
+ 
             # dictionary for which fit function / looping method to use
             DISPATCH = {
             'aaa':       (self._joint_loop, self.fit_aaa),
@@ -365,10 +393,10 @@ class TCFConvergence:
             'matsubara': (self._order_loop, self.fit_matsubara),}
             if method not in DISPATCH:
                 raise ValueError(f"Unknown method {method!r}; choose from {list(DISPATCH)}")
-            loop_fn, fit_fn = DISPATCH[method]
+            loop_fn, self.fit_fn = DISPATCH[method]
             # though we are not looping anymore over methods, we keep the same structure for printouts etc
             with _quiet(self.params['quiet']):
-                self.results[method] = loop_fn(method, fit_fn, self.w_ref, self.S_ref, target_tol)
+                self.results[method] = loop_fn(method, self.fit_fn, self.w_ref, self.S_ref, target_tol)
             return self.results
 
     
@@ -396,34 +424,54 @@ class TCFConvergence:
             output_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                       "convergence_outputs")
         os.makedirs(output_dir, exist_ok=True)
+        dist=self.params['distribution']
 
         # summary
+        dist = self.params.get('distribution', 'Bose').capitalize()
+
+        # Summary text export
         with open(os.path.join(output_dir, "convergence_summary.txt"), "w") as f:
             f.write("# convergence.py (PyiA4)\n")
             for k, v in self.params.items():
                 f.write(f"{k} = {v}\n")
             f.write(f"target_tol = {self.target_tol}\n")
             f.write(f"reference grid = ±{self.w_ref[-1]} ({self.w_ref.size} pts)\n\n")
+
             for m, r in self.results.items():
                 f.write(f"[{METHOD_LABELS[m]}]\n")
                 for k in ('W', 'K', 'omega_lim', 'N_support', 'l2_error', 'converged'):
                     f.write(f"  {k:<10} = {r[k]}\n")
-                f.write(f"  zeta       = {r['zeta']}\n")
-            
 
-        # per-method error history + coefficients
+                if dist == 'Fermi':
+                    f.write(f"  zeta (+)   = {r['zeta_plus']}\n")
+                    f.write(f"  zeta (-)   = {r['zeta_mnus']}\n\n")
+                else:
+                    f.write(f"  zeta       = {r['zeta']}\n\n")
+
+        # Per-method error history + coefficients export
         arrays = {'omega_ref': self.w_ref, 'S_exact': self.S_ref}
         for m, r in self.results.items():
             hist = np.array([(K, W, np.nan if w is None else w, e)
-                             for K, W, w, e in r['error_history']], dtype=float)
+                            for K, W, w, e in r['error_history']], dtype=float)
             np.savetxt(os.path.join(output_dir, f"{METHOD_LABELS[m]}_error_history.txt"),
                        hist, header="K_or_N  W  omega_lim  L2_error",
                        fmt=["%d", "%d", "%.6g", "%.6e"])
-            arrays[f"{m}_C"] = r['C_ks']
-            arrays[f"{m}_gam"] = r['gam_ks']
-            arrays[f"{m}_zeta"] = r['zeta']
+
+            if dist == 'Fermi':
+                arrays[f"{m}_C_plus"] = r['C_ks_plus']
+                arrays[f"{m}_gam_plus"] = r['gam_ks_plus']
+                arrays[f"{m}_zeta_plus"] = r['zeta_plus']
+
+                arrays[f"{m}_C_mnus"] = r['C_ks_mnus']
+                arrays[f"{m}_gam_mnus"] = r['gam_ks_mnus']
+                arrays[f"{m}_zeta_mnus"] = r['zeta_mnus']
+            else:
+                arrays[f"{m}_C"] = r['C_ks']
+                arrays[f"{m}_gam"] = r['gam_ks']
+                arrays[f"{m}_zeta"] = r['zeta']
+
             arrays[f"{m}_S_fit"] = r['S_fit']
-            
+
         np.savez_compressed(os.path.join(output_dir, "convergence_data.npz"), **arrays)
 
         self.plot(save_path=os.path.join(output_dir, f"tcf_error_vs_W_beta{self.params['beta']:g}.pdf"),
@@ -434,12 +482,12 @@ class TCFConvergence:
 
     # TCF L2 error vs W, styled as dynamics_sim.plot_tcf_error_vs_W
     TCF_STYLES = {
-        'a4':        dict(color="#2c6fb0", ls="-",  marker="o"),
+        'ia4':        dict(color="#2c6fb0", ls="-",  marker="o"),
         'aaa':       dict(color="#c8612a", ls="--", marker="s"),
         'pade':      dict(color="#6a8f3a", ls="-.", marker="^"),
         'matsubara': dict(color="#7b4fa0", ls=":",  marker="D"),
     }
-    TCF_LEGEND = {'a4': "iA4", 'aaa': "AAA", 'pade': "Pade", 'matsubara': "Matsubara"}
+    TCF_LEGEND = {'ia4': "iA4", 'aaa': "AAA", 'pade': "Pade", 'matsubara': "Matsubara"}
 
     def plot(self, save_path=None, show=True):
         """TCF L2 error vs W per method (lowest-error visit kept per W), the
@@ -447,7 +495,7 @@ class TCFConvergence:
         with plt.rc_context(self.PAPER_RC):
             fig, ax = plt.subplots(figsize=(3.4, 2.6))
             finals = []
-            for m in ('a4', 'aaa', 'pade', 'matsubara'):     # dynamics_sim order
+            for m in ('ia4', 'aaa', 'pade', 'matsubara'):     # dynamics_sim order
                 r = self.results.get(m)
                 if not r:
                     continue
@@ -525,10 +573,10 @@ class TCFConvergence:
 def main():
 
 
-    beta=100
+    beta=10
     if(1):
         # Fermions
-        mu=2
+        mu=0
         Gamma = 2.0  
         W = 2.0      
         mu_0 = mu
@@ -536,11 +584,13 @@ def main():
         Jw_pos_poles = [mu_0 + 1.j * W]
         # Residue for J(w) = Gamma * W^2 / ((w - mu_0)^2 + W^2)
         Jw_pos_residues = [-0.5j * Gamma * W]
-        conv = TCFConvergence(beta=beta,Jw_pos_residues=Jw_pos_residues,Jw_pos_poles=Jw_pos_poles,distribution='Fermi',mu=mu,quiet=False)
+        conv = TCFConvergence(beta=beta,Jw_pos_residues=Jw_pos_residues,Jw_pos_poles=Jw_pos_poles,distribution='Fermi',mu=mu,quiet=True)
     else: 
         #Bosons
-        conv = TCFConvergence(beta=beta,Jw_pos_residues=[1/2],Jw_pos_poles=[1.j],distribution='Fermi',mu=0)
+        conv = TCFConvergence(beta=beta,Jw_pos_residues=[1/2],Jw_pos_poles=[1.j],distribution='Bose',mu=0)
     methods = ['ia4','aaa']#, 'pade', 'matsubara')
+    # methods = ['ia4']#, 'pade', 'matsubara')
+    # methods = ['aaa']#, 'pade', 'matsubara')
     target_tol        = 1e-3   
     
         # Suppress all intermediate iteration and HEOM prints
@@ -548,7 +598,7 @@ def main():
 
     # Only print the final summary table
     conv.print_summary()
-    # conv.save_all(show=False)
+    conv.save_all(show=True)
 
 
 if __name__ == '__main__':
