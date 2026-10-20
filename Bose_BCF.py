@@ -1,3 +1,7 @@
+__title__ = 'Bose_BCF'
+__author__ = 'A. C. Hunt'
+__maintainer__ = 'A. C. Hunt'
+
 import numpy as np
 import matplotlib.pyplot as plt
 

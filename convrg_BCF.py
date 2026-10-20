@@ -1,13 +1,9 @@
+__title__ = 'BCF_convergence'
+__author__ = 'K. G. Near, A. C. Hunt'
+__maintainer__ = 'A. C. Hunt'
 
-import os
-import io
-import sys
-import time
-import uuid
-import shutil
-import contextlib
-import warnings
-import logging
+DEBUG=False # debug flag for plotting during convergence
+import os,io,contextlib,warnings,logging,re
 # Suppress harmless fontTools timestamp warnings during PDF rendering
 warnings.filterwarnings("ignore", message=".*timestamp seems very low.*")
 logging.getLogger('fontTools').setLevel(logging.ERROR)
@@ -21,9 +17,22 @@ from utils.wAAA import WeightedAAA
 from utils.Pade import padeNoN, padeNm1oN
 
 
-METHOD_LABELS = {'aaa': 'AAA', 'ia4': 'iA4', 'pade': 'Pade', 'matsubara': 'Matsubara'}
+METHOD_LABELS = {
+    ('Bose', 'aaa'):       'Boson Xu et al. AAA',
+    ('Bose', 'ia4'):       'Boson iA4',
+    ('Bose', 'pade'):      'Boson Padé',
+    ('Bose', 'matsubara'): 'Boson Matsubara',
+    
+    ('Fermi', 'aaa'):      'Fermi (-) Dan et al. AAA',
+    ('Fermi', 'ia4'):      'Fermi (-) iA4',
+    ('Fermi', 'pade'):     'NOT IMPLEMENTED',
+    ('Fermi', 'matsubara'):'Fermi Matsubara',
+}
+#replace spaces with underscores etc for the filenames - pet peeve of mine
+METHOD_LABELS_underscored = {k: re.sub(r"_Bounds|_+$","",re.sub( r"[^a-zA-Z0-9_]","",v.replace(" ", "_").replace("-", "mnus"),),)for k, v in METHOD_LABELS.items()}
 
 
+## Util functions
 @contextlib.contextmanager
 def _quiet(enabled=True):
     # silence the progress prints from PyiA4 (aesthetic change)
@@ -32,20 +41,13 @@ def _quiet(enabled=True):
         return
     with contextlib.redirect_stdout(io.StringIO()):
         yield
-
-
 def _sci_tex(x, digits=1):
     """x as mathtext scientific notation, e.g. 8.3\\times10^{-4}."""
     mant, exp = f"{x:.{digits}e}".split("e")
     return rf"{mant}\times10^{{{int(exp)}}}"
 
-
-def _safe(x):
-    return str(x).replace(".", "p").replace("-", "m")
-
-
+ 
 class TCFConvergence:
-
     def __init__(self, **kwargs):
         self.trapz = getattr(np, 'trapezoid', getattr(np, 'trapz', None)) #backwards-compatible numpy trapz
         default_params = {
@@ -178,7 +180,7 @@ class TCFConvergence:
         return C_ks, gam_ks, zeta, len(C_ks), N, Fermi_Dict
 
     def fit_pade(self, N_pade, omega_lim=None):
-        """ Pade fitting of BCF, implemented for only Fermions"""
+        """ Pade fitting of BCF, implemented for only Bosons"""
         if self.params['distribution']!='Bose':
                     raise NotImplementedError (f"{self.method!r} only implemented for Bosons")
         variant = self.params['pade_variant']
@@ -220,10 +222,11 @@ class TCFConvergence:
             C, gam, zeta = fit_out[:3]
             S = self.sbeta_fitted(C, gam, w_ref, zeta)
             ok = np.all(np.isfinite(S)) and np.max(np.abs(S)) < amp
-            if 0:  # Quick debug plot toggle
+            if DEBUG:  # Quick debug plot toggle for convergence
+                plt.title(f'K={len(gam)}')
                 plt.plot(w_ref, S_ref, 'k--', label='Exact')
                 plt.plot(w_ref, S, 'r-', label='Fit')
-                plt.legend(); plt.pause(0.001);plt.clf()
+                plt.legend(); plt.pause(1);plt.clf()
             return S, ok
 
         def diff(S1, S2):
@@ -235,7 +238,7 @@ class TCFConvergence:
 
         # Grow width and w_lim together
         
-        name = METHOD_LABELS[method]
+        name = METHOD_LABELS[(self.params['distribution'],method)]
         ctl = self.loop[method]
         DK, K_MAX = ctl['DK'], ctl['K_MAX']
         OMEGA_MAX, GROW = self.loop['OMEGA_MAX'], self.loop['OMEGA_GROW']
@@ -298,7 +301,7 @@ class TCFConvergence:
 
     def _order_loop(self, method, fit_fn, w_ref, S_ref, tol):
 
-        name = METHOD_LABELS[method]
+        name = METHOD_LABELS[(self.params['distribution'],method)]
         ctl = self.loop[method]
         DK, K_MAX = ctl['DK'], ctl['K_MAX']
         score, diff = self._scorer(w_ref, S_ref)
@@ -370,20 +373,20 @@ class TCFConvergence:
         tag = "" if converged else "  (best found, NOT converged)"
         if method in ('a4', 'pade') and hasattr(best, 'eta_n'): #update the BCF object to the best
             self.bcf.set_Rg_lorentzian_form(best['eta_n'], best['k_n'])
-        print(f"{METHOD_LABELS[method]} final: W={res['W']} K/N={res['K']} "
+        print(f"{METHOD_LABELS[(self.params['distribution'],method)]} final: W={res['W']} K/N={res['K']} "
               f"L2={res['l2_error']:.4e}{tag}")
         return res
 
     # The actual drivers for the BCF calc.
     def run_multiple(self, methods=['ia4','aaa'], target_tol=1e-3):
         for method in methods:
-            self.results[method] = self.run(method, target_tol=1e-3)[method]
+            self.results[method] = self.run(method, target_tol=target_tol)[method]
         return self.results
 
     def run(self, method='ia4', target_tol=1e-3):
             self.method=method
             self.target_tol = target_tol
-            print(f"\n{'='*16} TCF L2 convergence (target {target_tol:.1e}) {'='*16}")
+            print(f"\n{'='*16} TCF L2 {METHOD_LABELS[(self.params['distribution'],method)]} convergence (target {target_tol:.1e}) {'='*16}")
  
             # dictionary for which fit function / looping method to use
             DISPATCH = {
@@ -400,12 +403,12 @@ class TCFConvergence:
             return self.results
 
     
-    #  OUTPUTS!!!
-
+    ## Outputs
+    # Print results to terminal
     def print_summary(self):
         ms = list(self.results)
         print(f"\n{'='*25} METRICS SUMMARY {'='*25}")
-        print(f"{'':<12}" + "".join(f"| {METHOD_LABELS[m]:<14}" for m in ms))
+        print(f"{'':<12}" + "".join(f"| {METHOD_LABELS[(self.params['distribution'],m)]:<14}" for m in ms))
         print("-" * (12 + 16 * len(ms)))
         for key, label in [('W', 'W'), ('K', 'K / N'), ('omega_lim', 'ω limit'),
                            ('N_support', 'N support'), ('l2_error', 'L2 error'),
@@ -417,8 +420,8 @@ class TCFConvergence:
             print(f"{label:<12}" + "".join(f"| {v:<14}" for v in row))
         print("=" * (12 + 16 * len(ms)) + "\n")
 
-    # Save EVERYTHING
 
+    # Saving
     def save_all(self, output_dir=None, show=False):
         if output_dir is None:
             output_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -438,7 +441,7 @@ class TCFConvergence:
             f.write(f"reference grid = ±{self.w_ref[-1]} ({self.w_ref.size} pts)\n\n")
 
             for m, r in self.results.items():
-                f.write(f"[{METHOD_LABELS[m]}]\n")
+                f.write(f"[{METHOD_LABELS[(self.params['distribution'],m)]}]\n")
                 for k in ('W', 'K', 'omega_lim', 'N_support', 'l2_error', 'converged'):
                     f.write(f"  {k:<10} = {r[k]}\n")
 
@@ -453,7 +456,7 @@ class TCFConvergence:
         for m, r in self.results.items():
             hist = np.array([(K, W, np.nan if w is None else w, e)
                             for K, W, w, e in r['error_history']], dtype=float)
-            np.savetxt(os.path.join(output_dir, f"{METHOD_LABELS[m]}_error_history.txt"),
+            np.savetxt(os.path.join(output_dir, f"{METHOD_LABELS_underscored[(self.params['distribution'],m)]}_error_history.txt"),
                        hist, header="K_or_N  W  omega_lim  L2_error",
                        fmt=["%d", "%d", "%.6g", "%.6e"])
 
@@ -480,20 +483,40 @@ class TCFConvergence:
         print(f"Saved convergence outputs to {output_dir}")
         return output_dir
 
-    # TCF L2 error vs W, styled as dynamics_sim.plot_tcf_error_vs_W
+    ### Plotting 
+    # Linestyles
     TCF_STYLES = {
         'ia4':        dict(color="#2c6fb0", ls="-",  marker="o"),
         'aaa':       dict(color="#c8612a", ls="--", marker="s"),
         'pade':      dict(color="#6a8f3a", ls="-.", marker="^"),
-        'matsubara': dict(color="#7b4fa0", ls=":",  marker="D"),
-    }
-    TCF_LEGEND = {'ia4': "iA4", 'aaa': "AAA", 'pade': "Pade", 'matsubara': "Matsubara"}
-
+        'matsubara': dict(color="#7b4fa0", ls=":",  marker="D"),}
+    # Font sizes etc
+    PAPER_RC = {
+        "font.family": "serif",
+        "mathtext.fontset": "cm",
+        "font.size": 7,
+        "axes.labelsize": 9, 
+        "axes.titlesize": 8,
+        "legend.fontsize": 6.5,     # Reduced legend font size (down from 8)
+        "xtick.labelsize": 8, 
+        "ytick.labelsize": 8,
+        "axes.linewidth": 0.8,
+        "xtick.direction": "in", 
+        "ytick.direction": "in",
+        "xtick.top": True, 
+        "ytick.right": True,
+        "xtick.minor.visible": True, 
+        "ytick.minor.visible": True,
+        "figure.figsize": (3.4, 2.6), # Increased default figure dimensions (inches)
+        "figure.dpi": 300,
+        "pdf.fonttype": 42, 
+        "ps.fonttype": 42, 
+        "svg.fonttype": "none",}
     def plot(self, save_path=None, show=True):
         """TCF L2 error vs W per method (lowest-error visit kept per W), the
         converged point ringed, target tol dotted, and β / bath labelled."""
         with plt.rc_context(self.PAPER_RC):
-            fig, ax = plt.subplots(figsize=(3.4, 2.6))
+            fig, ax = plt.subplots()
             finals = []
             for m in ('ia4', 'aaa', 'pade', 'matsubara'):     # dynamics_sim order
                 r = self.results.get(m)
@@ -508,7 +531,7 @@ class TCFConvergence:
                 if not best:
                     continue
                 W, err = zip(*sorted(best.items()))
-                label = rf"{self.TCF_LEGEND[m]}: $W={r['W']}$, ${_sci_tex(r['l2_error'])}$"
+                label = rf"{METHOD_LABELS[(self.params['distribution'],m)]}: $W={r['W']}$, ${_sci_tex(r['l2_error'])}$"
                 finals.append((m, r['W'], r['l2_error']))
                 ax.plot(W, err, lw=1.4, ms=4.5, label=label, **self.TCF_STYLES[m])
 
@@ -525,16 +548,16 @@ class TCFConvergence:
             ax.set_ylabel(r"TCF $L_2$ error")
             ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
             ax.xaxis.set_minor_locator(plt.NullLocator())
-            ax.legend(frameon=False, loc="upper right", fontsize=7)
+            ax.legend(frameon=False, loc="upper right")
 
             # parameter label: beta + spectral-density parameters
             p = self.params
             lines = [rf"$\beta = {p['beta']:g}$"]
             
             lines.append(rf"tol $= {_sci_tex(tol)}$ (dotted)")
-            ax.set_title(rf"$S_\beta$ window $|\omega| \leq {self.w_ref[-1]:.4g}$", fontsize=8)
+            ax.set_title(rf"$S_\beta$ window $|\omega| \leq {self.w_ref[-1]:.4g}$")
             ax.text(0.04, 0.04, "\n".join(lines), transform=ax.transAxes,
-                    ha="left", va="bottom", fontsize=7)
+                    ha="left", va="bottom")
 
             fig.tight_layout()
             if save_path:
@@ -544,56 +567,35 @@ class TCFConvergence:
             else:
                 plt.close(fig)
         return fig
-
-    # converged-dynamics plot, styled as dynamics_sim.plot_converged_only
-    PAPER_RC = {
-        "font.family": "serif",
-        "mathtext.fontset": "cm",
-        "font.size": 9,
-        "axes.labelsize": 9, "axes.titlesize": 9,
-        "legend.fontsize": 8, "xtick.labelsize": 8, "ytick.labelsize": 8,
-        "axes.linewidth": 0.8,
-        "xtick.direction": "in", "ytick.direction": "in",
-        "xtick.top": True, "ytick.right": True,
-        "xtick.minor.visible": True, "ytick.minor.visible": True,
-        "figure.dpi": 300,
-        "pdf.fonttype": 42, "ps.fonttype": 42, "svg.fonttype": "none",
-    }
-    # colourblind-safe, also distinguishable in greyscale
-    DYN_STYLES = {
-        'aaa':       dict(label="AAA",       linestyle="-",              linewidth=1.4, color="#000000", zorder=2),
-        'a4':        dict(label="A4",        linestyle="--",             linewidth=1.4, color="#56B4E9", zorder=3),
-        'pade':      dict(label="Padé",      linestyle=(0, (3, 1, 1, 1)), linewidth=1.4, color="#CC79A7", zorder=2),
-        'matsubara': dict(label="Matsubara", linestyle="-.",             linewidth=1.2, color="#0072B2", zorder=2),
-    }
+    
 
    
-
-
 def main():
-
-
+    """ Test scripy for iA4 vs AAA-based methods of XU etal and Dan etal"""
+    ## general params
     beta=10
-    if(1):
-        # Fermions
-        mu=0
+    distribution=['Fermi','Bose'][0]
+    mu=0
+    methods = ['ia4','aaa']
+    target_tol        = 1e-3   
+
+    ## setup the J(w) for each distribution (they have different symetries)
+    if distribution=='Fermi':
         Gamma = 2.0  
         W = 2.0      
         mu_0 = mu
-        # Upper-half-plane pole: p_1 = mu_0 + i*W
         Jw_pos_poles = [mu_0 + 1.j * W]
-        # Residue for J(w) = Gamma * W^2 / ((w - mu_0)^2 + W^2)
         Jw_pos_residues = [-0.5j * Gamma * W]
-        conv = TCFConvergence(beta=beta,Jw_pos_residues=Jw_pos_residues,Jw_pos_poles=Jw_pos_poles,distribution='Fermi',mu=mu,quiet=True)
-    else: 
-        #Bosons
-        conv = TCFConvergence(beta=beta,Jw_pos_residues=[1/2],Jw_pos_poles=[1.j],distribution='Bose',mu=0)
-    methods = ['ia4','aaa']#, 'pade', 'matsubara')
-    # methods = ['ia4']#, 'pade', 'matsubara')
-    # methods = ['aaa']#, 'pade', 'matsubara')
-    target_tol        = 1e-3   
-    
-        # Suppress all intermediate iteration and HEOM prints
+    elif distribution == 'Bose':
+        Jw_pos_poles = [1.j]
+        Jw_pos_residues = [1/2]
+
+    # setup object for convergence
+    conv = TCFConvergence(beta=beta,mu=mu,quiet=True,
+                        Jw_pos_residues=Jw_pos_residues,
+                        Jw_pos_poles=Jw_pos_poles,
+                        distribution=distribution)
+    # go time
     conv.run_multiple(methods=methods, target_tol=target_tol)
 
     # Only print the final summary table

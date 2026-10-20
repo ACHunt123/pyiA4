@@ -65,7 +65,13 @@
     #     prev = getattr(self, '_last_heom', None)
     #     dt = dt_init if dt_init is not None else (prev[0] if prev else self.params['dt'])
     #     L = L_init if L_init is not None else (max(1, prev[1] - 1) if prev else self.params['L'])
-
+# colourblind-safe, also distinguishable in greyscale
+DYN_STYLES = {
+        'aaa':       dict(label="AAA",       linestyle="-",              linewidth=1.4, color="#000000", zorder=2),
+        'ia4':        dict(label="iA4",        linestyle="--",             linewidth=1.4, color="#56B4E9", zorder=3),
+        'pade':      dict(label="Padé",      linestyle=(0, (3, 1, 1, 1)), linewidth=1.4, color="#CC79A7", zorder=2),
+        'matsubara': dict(label="Matsubara", linestyle="-.",             linewidth=1.2, color="#0072B2", zorder=2),
+    }
     #     history = []   # (stage, dt, L, rms, max)
     #     t0 = time.perf_counter()
 

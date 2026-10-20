@@ -1,3 +1,7 @@
+__title__ = 'Fermi_BCF'
+__author__ = 'A. C. Hunt'
+__maintainer__ = 'A. C. Hunt'
+
 import numpy as np
 import matplotlib.pyplot as plt
 from utils.wAAA import WeightedAAA         
@@ -269,8 +273,21 @@ class FermiBCF:
 
         beta, mu = self.beta, self.mu
         # Barycentric fit of symmetric Fermi function f^s(w)
-        N = n_pts if n_pts is not None else max(2000, int(w_max * 50))
-        w_grid = np.linspace(mu - w_max, mu + w_max, N)
+        N = n_pts if n_pts % 2 != 0 else n_pts + 1
+        # Build symmetric relative offset grid
+        half_N = (N - 1) // 2
+        dw = np.linspace(-w_max, w_max, 2 * half_N + 1)
+        #  Shift by mu and explicitly clamp the center to eliminate float epsilon noise
+        w_grid = mu + dw
+        w_grid[half_N] = mu
+
+        n_half = n_pts // 2
+        # Logarithmically space points relative to mu
+        w_min = 1e-6
+        w_pos = np.logspace(np.log10(w_min), np.log10(w_max), n_half)
+        w_grid = np.concatenate([mu - w_pos[::-1], [mu], mu + w_pos])
+
+        # w_grid = np.linspace(mu - w_max, mu + w_max, N)
         fs_grid = -0.5 * np.tanh(0.5 * beta * (w_grid - mu))
 
         r_aaa = WeightedAAA(w_grid, fs_grid, rtol=0, mmax=K)
@@ -305,8 +322,8 @@ class FermiBCF:
         if 0:
             #plot the fit 
             import matplotlib.pyplot as plt
-            plt.plot(w_grid ,fs_grid,label='exact')
-            plt.plot(w_grid ,f_s_tilde(w_grid),label=f'AAA, K={K}')
+            plt.scatter(w_grid ,fs_grid,label='exact')
+            plt.scatter(w_grid ,f_s_tilde(w_grid),label=f'AAA, K={K}')
             plt.legend()
             plt.show()
 
@@ -328,11 +345,11 @@ class FermiBCF:
         nu_g_mnus = 1j * P_g_mnus
         d_g_mnus  = 1j * R_g_mnus * (-0.5 + f_s_tilde(P_g_mnus))
         nu_f_mnus = 1j * P_f_mnus
-        d_f_mnus  = -1j * R_f_mnus * Delta_tilde(P_f_mnus)
+        d_f_mnus  = 1j * R_f_mnus * Delta_tilde(P_f_mnus)
         gam_mnus = np.concatenate([nu_g_mnus, nu_f_mnus])
         kap_mnus = np.concatenate([d_g_mnus, d_f_mnus])
 
-        return {'-': (kap_plus, gam_plus, 0.0), '+': (kap_mnus, gam_mnus, 0.0)}
+        return {'+': (kap_plus, gam_plus, 0.0), '-': (kap_mnus, gam_mnus, 0.0)}
 
     
 
@@ -400,7 +417,7 @@ if __name__ == '__main__':
     # Initialize object
     branch='+' #the branch to calculate
     beta=1
-    K=20
+    K=8
     mu=0
 
     # set Jw (Debye bath)
@@ -416,7 +433,7 @@ if __name__ == '__main__':
 
     #get the iA4 F (with K pole A4 decomposition)
     from PyiA4 import iA4Decomposition
-    A4decomp = iA4Decomposition(beta,K=K,J_func=bcf.J,distribution='Fermi',w_max=100) # Initialize A4 decompostion
+    A4decomp = iA4Decomposition(beta,K=K,J_func=bcf.J,distribution='Fermi',w_max=200) # Initialize A4 decompostion
     eta, k = A4decomp.compute(doplot=False)
     bcf.set_F_lorentzian_form(eta,k)
 
