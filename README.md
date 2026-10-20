@@ -26,7 +26,7 @@ $$
 These are both approximated in the form:
 
 $$
-F(\omega) = k_0 + \sum_{n=1}^K \frac{k_n}{\omega^2 + \eta_n^2}
+f(\omega) = k_0 + \sum_{n=1}^K \frac{k_n}{\omega^2 + \eta_n^2}
 $$
 
 where the coefficients $(k_n, \eta_n)$ are obtained via rational approximation.
