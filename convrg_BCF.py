@@ -8,6 +8,7 @@ import os,io,contextlib,warnings,logging,re
 warnings.filterwarnings("ignore", message=".*timestamp seems very low.*")
 logging.getLogger('fontTools').setLevel(logging.ERROR)
 import numpy as np
+from scipy.integrate import simpson
 import matplotlib.pyplot as plt
 
 from PyiA4 import iA4Decomposition         
@@ -61,15 +62,17 @@ class TCFConvergence:
             'N_ref_min': 5000,      # starting AAA/A4 number of support points
             'N_ref_max': 50000,
             'pade_variant': 'NoN',  # 'NoN' or 'Nm1oN'
-            'quiet': True,
+            'A4quiet': True,        # switch for printing out the iA4 debug information
+            'quiet': True,          # switch for printing out convergence information
         }
         self.params=default_params
         self.params.update(kwargs) #add the inputs
+        dist=self.params['distribution']
 
         # Convergence controls
         self.loop = {
-            'aaa':       dict(K0=1, DK=2, K_MAX=60),
-            'ia4':        dict(K0=1, DK=1, K_MAX=60),
+            'aaa':      dict(K0=1, DK=2 if dist == 'Fermi' else 1, K_MAX=60),
+            'ia4':       dict(K0=1, DK=1, K_MAX=60),
             'pade':      dict(K0=4, DK=1, K_MAX=60),
             'matsubara': dict(K0=1, DK=1, K_MAX=200),
             'OMEGA_MAX': 5000.0,
@@ -77,7 +80,6 @@ class TCFConvergence:
             'MAX_ITER': 80,}
 
         # build the bath 
-        dist=self.params['distribution']
         self._build_bath(dist)
         # generate the reference grid for comparison of results
         self.w_ref = self._make_ref_grid()
@@ -105,8 +107,8 @@ class TCFConvergence:
 
 
     @staticmethod
-    def sbeta_fitted(C_ks, gam_ks, w, zeta=0.0):
-        """Sbeta = 2pi*Cw from the BoseBCF stuff. we keep it for historical reasons"""
+    def Sw_fitted(C_ks, gam_ks, w, zeta=0.0):
+        """S(w) = 2pi*Cw from the BCF modules."""
         # reconstruct the fitted S_beta from the decompositions
         C_ks = np.asarray(C_ks, dtype=complex)
         gam_ks = np.asarray(gam_ks, dtype=complex)
@@ -163,7 +165,7 @@ class TCFConvergence:
         # Compute iA4 decomposition ONCE
         a4 = iA4Decomposition(beta=p['beta'], mu=p['mu'], 
             J_func=self.bcf.J, K=K,w_max=omega_lim, 
-            N_support=N // 2 + 1,distribution=dist)
+            N_support=N // 2 + 1,distribution=dist,quiet=p['A4quiet'])
         eta_n, k_n = a4.compute(doplot=False)
 
         if dist == 'Bose':
@@ -212,17 +214,17 @@ class TCFConvergence:
         return np.linspace(-w_max, w_max, N)
 
     # Scoring helpers!
-
     def _scorer(self, w_ref, S_ref):
-        norm = max(self.trapz(S_ref**2, w_ref), 1e-14) # Just makes sure a division by 0 isnt passed
-        amp = np.max(np.abs(S_ref)) * 1000.0 + 1.0 # when the loop would reject a run
+        # Simpson's rule integration
+        norm = max(simpson(S_ref**2, x=w_ref), 1e-14)
+        amp = np.max(np.abs(S_ref)) * 1000.0 + 1.0
 
         def score(fit_out):
             """ Scores either FT Bose BCF or FT Fermi (-) BCF against exact"""
             C, gam, zeta = fit_out[:3]
-            S = self.sbeta_fitted(C, gam, w_ref, zeta)
+            S = self.Sw_fitted(C, gam, w_ref, zeta)
             ok = np.all(np.isfinite(S)) and np.max(np.abs(S)) < amp
-            if DEBUG:  # Quick debug plot toggle for convergence
+            if DEBUG:
                 plt.title(f'K={len(gam)}')
                 plt.plot(w_ref, S_ref, 'k--', label='Exact')
                 plt.plot(w_ref, S, 'r-', label='Fit')
@@ -230,13 +232,13 @@ class TCFConvergence:
             return S, ok
 
         def diff(S1, S2):
-            return self.trapz((S1 - S2)**2, w_ref) / norm
+            return simpson((S1 - S2)**2, x=w_ref) / norm
 
         return score, diff
 
     def _joint_loop(self, method, fit_fn, w_ref, S_ref, tol):
-
-        # Grow width and w_lim together
+        """ Grow width and w_lim together calculating change in error 
+        each step, moving in the largest error direction"""
         
         name = METHOD_LABELS[(self.params['distribution'],method)]
         ctl = self.loop[method]
@@ -251,7 +253,8 @@ class TCFConvergence:
                         K=K, omega_lim=w, S=S, ok=ok, Fermi_Dict=out[5])
 
         # omega_lim = max(self.params['omega_lim'], 15.0 * self.params['gamma'])
-        omega_lim = self.params['omega_lim']#, 15.0 * self.params['gamma'])
+        omega_lim = self.params['omega_lim'] 
+        ### Do the first starting fit, initialized as the current ('curr') one
         cur = fit(ctl['K0'], omega_lim)
         cur['err'] = diff(cur['S'], S_ref)
         best = dict(cur)
@@ -260,46 +263,58 @@ class TCFConvergence:
 
         print(f"\n--- {name}: joint (W, ω) convergence ---")
         for it in range(self.loop['MAX_ITER']):
+
+            ### Fit for the next values of K and w_lim
+            # fit for the next K value
             nxt_K = fit(cur['K'] + DK, cur['omega_lim']) if cur['K'] + DK <= K_MAX else None
             if nxt_K is not None and not nxt_K['ok']:
                 nxt_K = None
-            dW = diff(cur['S'], nxt_K['S']) if nxt_K else 0.0
-
+            # fit for the next w_arr extension
             w_wide = min(cur['omega_lim'] * GROW, OMEGA_MAX)
             nxt_w = fit(cur['K'], w_wide) if w_wide > cur['omega_lim'] else None
             if nxt_w is not None and not nxt_w['ok']:
                 nxt_w = None
-            dw = diff(cur['S'], nxt_w['S']) if nxt_w else 0.0
 
+            ### Error calculations
+            # error change between fits when W+=1
+            dW = diff(cur['S'], nxt_K['S']) if nxt_K else 0.0 
+            #  error change between fits when w_arr extended
+            dw = diff(cur['S'], nxt_w['S']) if nxt_w else 0.0
+            # Calculate the error between the current fit and the exact function
             err = diff(cur['S'], S_ref)
+
+            ## add the results to the history
             history.append((cur['K'], cur['W'], cur['omega_lim'], err))
             print(f"[{name:<4} #{it+1:02d}] K={cur['K']} ω={cur['omega_lim']:.1f} "
                   f"W={cur['W']} | δW={dW:.3e}  δω={dw:.3e}  δexact={err:.3e}")
-
+            # store the best fit so far
             if err < best['err']:
                 best = dict(cur, err=err)
 
-            if dW < tol and dw < tol and err < tol:
+            ### Exit if the error is below tolerance
+            if dW < tol and dw < tol and err < tol: # Cauchy stability check (guarantees that the grid extent is also converged)
                 converged = True
                 print(f"{name} converged: W={cur['W']} K={cur['K']} ω={cur['omega_lim']:.1f}")
                 break
 
+            ### Update the K and w_lim if the error change between fits is above tolerance
             steps = {}
-            if dW >= tol and nxt_K is not None: steps['W'] = (dW, nxt_K)
+            if dW >= tol and nxt_K is not None: steps['W'] = (dW, nxt_K) 
             if dw >= tol and nxt_w is not None: steps['omega'] = (dw, nxt_w)
-
-            if not steps:
-                if err > tol and cur['K'] + DK <= K_MAX:
-                    cur = fit(cur['K'] + DK, cur['omega_lim'])
-                    continue
-                break
-            cur = max(steps.values(), key=lambda v: v[0])[1]
+            
+            if steps:
+                cur = max(steps.values(), key=lambda v: v[0])[1] # next iteration steps in the direction of the largest error change
+            elif nxt_K is not None:
+                cur = nxt_K # if neither cauchy error changes are big enough, but we are not overall converged, default to just adding on another pole
+            else:
+                break  # Reached K_max or nxt_K was invalid -> stop looping
         else:
             print(f"  [!] {name}: max iterations ({self.loop['MAX_ITER']}) reached.")
 
         return self._finish(method, best, history, converged)
 
     def _order_loop(self, method, fit_fn, w_ref, S_ref, tol):
+        """ Grow width untill convergence"""
 
         name = METHOD_LABELS[(self.params['distribution'],method)]
         ctl = self.loop[method]
@@ -310,8 +325,9 @@ class TCFConvergence:
             out = fit_fn(N)
             S, ok = score(out)
             return dict(C=out[0], gam=out[1], zeta=out[2], W=out[3], N=None,
-                        K=N, omega_lim=None, S=S, ok=ok)
+                        K=N, omega_lim=None, S=S, ok=ok, Fermi_Dict=out[5])
 
+        ### Do the first starting fit, initialized as the current ('curr') one
         cur = fit(ctl['K0'])
         cur['err'] = diff(cur['S'], S_ref)
         best = dict(cur)
@@ -320,28 +336,32 @@ class TCFConvergence:
 
         print(f"\n--- {name}: N convergence ---")
         for it in range(self.loop['MAX_ITER']):
+
+            ### Fit for the next values of K 
             nxt = fit(cur['K'] + DK) if cur['K'] + DK <= K_MAX else None
             if nxt is not None and not nxt['ok']:
                 nxt = None
+            ### calculate errors
+            # error difference
             dN = diff(cur['S'], nxt['S']) if nxt else 0.0
-
+            # error from the exact
             err = diff(cur['S'], S_ref)
+
+            # add results to the history
             history.append((cur['K'], cur['W'], None, err))
             print(f"[{name:<4} #{it+1:02d}] N={cur['K']} W={cur['W']} | "
                   f"δN={dN:.3e}  δexact={err:.3e}")
-
+            # if necessary update the best fit
             if err < best['err']:
                 best = dict(cur, err=err)
-
-            if dN < tol and err < tol:
+            ### Check for exit
+            if dN < tol and err < tol: #Cauchy stability
                 converged = True
                 print(f"{name} converged: W={cur['W']} N={cur['K']}")
                 break
 
-            if dN >= tol and nxt is not None:
+            if nxt is not None:
                 cur = nxt
-            elif err > tol and cur['K'] + DK <= K_MAX:
-                cur = fit(cur['K'] + DK)
             else:
                 break
         else:
@@ -371,7 +391,7 @@ class TCFConvergence:
                 'l2_error': best['err'], 'S_fit': best['S'],
                 'converged': converged, 'error_history': history,}
         tag = "" if converged else "  (best found, NOT converged)"
-        if method in ('a4', 'pade') and hasattr(best, 'eta_n'): #update the BCF object to the best
+        if method in ('ia4', 'pade') and hasattr(best, 'eta_n'): #update the BCF object to the best
             self.bcf.set_Rg_lorentzian_form(best['eta_n'], best['k_n'])
         print(f"{METHOD_LABELS[(self.params['distribution'],method)]} final: W={res['W']} K/N={res['K']} "
               f"L2={res['l2_error']:.4e}{tag}")
@@ -555,7 +575,7 @@ class TCFConvergence:
             lines = [rf"$\beta = {p['beta']:g}$"]
             
             lines.append(rf"tol $= {_sci_tex(tol)}$ (dotted)")
-            ax.set_title(rf"$S_\beta$ window $|\omega| \leq {self.w_ref[-1]:.4g}$")
+            ax.set_title(rf"$S(\omega)$ window $|\omega| \leq {self.w_ref[-1]:.4g}$")
             ax.text(0.04, 0.04, "\n".join(lines), transform=ax.transAxes,
                     ha="left", va="bottom")
 
@@ -573,10 +593,11 @@ class TCFConvergence:
 def main():
     """ Test scripy for iA4 vs AAA-based methods of XU etal and Dan etal"""
     ## general params
-    beta=10
-    distribution=['Fermi','Bose'][0]
+    beta=20
+    distribution=['Fermi','Bose'][1]
     mu=0
     methods = ['ia4','aaa']
+    methods = ['pade','ia4','aaa']
     target_tol        = 1e-3   
 
     ## setup the J(w) for each distribution (they have different symetries)
@@ -591,16 +612,18 @@ def main():
         Jw_pos_residues = [1/2]
 
     # setup object for convergence
-    conv = TCFConvergence(beta=beta,mu=mu,quiet=True,
+    conv = TCFConvergence(beta=beta,mu=mu,
                         Jw_pos_residues=Jw_pos_residues,
                         Jw_pos_poles=Jw_pos_poles,
-                        distribution=distribution)
+                        distribution=distribution,
+                        quiet=True)
     # go time
     conv.run_multiple(methods=methods, target_tol=target_tol)
 
-    # Only print the final summary table
+    # print the final summary table
     conv.print_summary()
-    conv.save_all(show=True)
+    # save all of the results
+    # conv.save_all(show=True)
 
 
 if __name__ == '__main__':

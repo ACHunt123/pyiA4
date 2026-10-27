@@ -36,7 +36,7 @@ class iA4Decomposition():
     where :math:`k_n` and :math:`\\eta_n` are the iA4 coefficients.
 
     """
-    def __init__(self,beta, J_func, K=4,mu=0,w_max=None,N_support=10000,distribution='Bose'):
+    def __init__(self,beta, J_func, K=4,mu=0,w_max=None,N_support=10000,distribution='Bose',quiet=True):
         """
         Initialize an iA4 spectral decomposition.
 
@@ -71,7 +71,12 @@ class iA4Decomposition():
         self.N_support=N_support
         # distribution parameters (Bose/Fermi)
         self.distribution=distribution
+        self.quiet = quiet
 
+    def _log(self, *args, **kwargs):
+        """Helper for printing"""
+        if not self.quiet:
+            print(*args, **kwargs)
 
     @property
     def support(self):
@@ -87,7 +92,7 @@ class iA4Decomposition():
             One-dimensional array of frequency support points.
         """
         if not hasattr(self, "_support"):
-            print("computing support")
+            self._log("computing support")
             self._support = np.linspace(0,self.w_max,self.N_support,dtype=np.complex128)
         return self._support
 
@@ -106,7 +111,7 @@ class iA4Decomposition():
         """
 
         if not hasattr(self, "_Rg"):
-            print("computing Radius of Gyration")
+            self._log("computing Radius of Gyration")
             support=self.support # generate support if needed
             self._Rg=np.zeros_like(support)
             for i, wi in enumerate(support):
@@ -131,7 +136,7 @@ class iA4Decomposition():
         """
 
         if not hasattr(self, "_Fp"):
-            print("computing Fermi pole function")
+            self._log("computing Fermi pole function")
             support=self.support # generate support if needed
             self._Fp=np.zeros_like(support)
             for i, wi in enumerate(support): 
@@ -165,7 +170,7 @@ class iA4Decomposition():
         """
 
         if not hasattr(self, "_iA4Complete"):
-            print('computing iA4 decomposition')
+            self._log('computing iA4 decomposition')
             # Load in fitting data
             if self.distribution=='Bose':
                 self.Fx = self.Rg + 0j   
@@ -213,9 +218,9 @@ class iA4Decomposition():
             self.error_AAA = np.sum(np.abs((self.Fx - original_fit)*self.weights)**2)
             self.error_A4 = np.sum(np.abs((self.Fx - fit_A4)*self.weights)**2)
             self.error_iA4 = np.sum(np.abs((self.Fx - fit_iA4)*self.weights)**2)
-            print(f'Error from original AAA approximant: {self.error_AAA:.2e}')
-            print(f'Error from A4: {self.error_A4:.2e}')
-            print(f'Error from iA4: {self.error_iA4:.2e}')
+            self._log(f'Error from original AAA approximant: {self.error_AAA:.2e}')
+            self._log(f'Error from A4: {self.error_A4:.2e}')
+            self._log(f'Error from iA4: {self.error_iA4:.2e}')
 
             if doplot: # Plot results
                 plt.figure()
@@ -237,7 +242,7 @@ class iA4Decomposition():
         if self.error_iA4<self.error_A4:
             return np.array([np.nan,*self.eta_tilde_n]),self.k_tilde_n
         else:
-            print('\n defaulting to normal least-squares as VarPro gave inferior results')
+            self._log('\n defaulting to normal least-squares as VarPro gave inferior results')
             return np.array([np.nan,*self.eta_n]),self.k_n
 
     def printparams(self):
@@ -261,7 +266,7 @@ class iA4Decomposition():
         iA4data = np.column_stack((np.array([np.nan,*self.eta_tilde_n]),self.k_tilde_n))
         iA4header=f"iA4 decomposition of {self.decomposed_func}.\n\n{self.printparams()}\nNote that the eta_n=nan corresponds to the constant term in the expansion\n\n{'eta_n':<22}{'k_n':<22}"
         np.savetxt(os.path.join(outpath, f'iA4_decomp{extension}'),iA4data,header=iA4header, fmt="%22.16e %22.16e")
-        print(f'Files saved successfully in {outpath}')
+        self._log(f'Files saved successfully in {outpath}')
         # save the arrays of interest to a .npz for benchmarking and checking etc
         np.savez_compressed(
             os.path.join(outpath, f'calculation_arrays'), 
@@ -280,6 +285,6 @@ if __name__=='__main__':
         """Drude-Lorentz spectral density: J(w) = 2 * lambda * (gamma * w) / (w^2 + gamma^2)."""
         return 2.0 * lam * (gam * omega) / (omega**2 + gam**2)
 
-    A4decomp=iA4Decomposition(beta=1000,J_func=j_drude,K=4,distribution='Bose',N_support=10000)
+    A4decomp=iA4Decomposition(beta=1000,J_func=j_drude,K=4,distribution='Bose',N_support=10000,quiet=False)
     A4decomp.compute(doplot=True)
     A4decomp.writetofile(outpath='data')

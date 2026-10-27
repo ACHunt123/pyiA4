@@ -298,7 +298,7 @@ class FermiBCF:
 
         # Extract asymptotic constant term c_0 = r(infty)
         c0 = np.real(np.sum(r_aaa.w_bary * r_aaa.f_supp) / np.sum(r_aaa.w_bary))
-        print(f'\n\nc0 {c0}\n\n')
+        # print(f'\n\nc0 {c0}\n\n')
 
 
         #  Extract ALL bath poles & residues for Delta(w) = 2 * J(w) 
