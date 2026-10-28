@@ -57,14 +57,15 @@ class TCFConvergence:
             'distribution': 'Bose',
             'Jw_pos_residues': [1/2],
             'Jw_pos_poles':[1.j],
-            'omega_lim': 50.0,     # starting AAA/A4 support window
-            'omega_ref_max': 500.0,
+            'omega_lim': 50.0,      # starting AAA/A4 support window
+            'omega_ref_max': 500.0, # reference gtrid for distance calculation (much larger than the wlim on which fit)
             'N_ref_min': 5000,      # starting AAA/A4 number of support points
             'N_ref_max': 50000,
             'pade_variant': 'NoN',  # 'NoN' or 'Nm1oN'
             'A4quiet': True,        # switch for printing out the iA4 debug information
             'quiet': True,          # switch for printing out convergence information
         }
+        ## Update the param
         self.params=default_params
         self.params.update(kwargs) #add the inputs
         dist=self.params['distribution']
@@ -78,7 +79,10 @@ class TCFConvergence:
             'OMEGA_MAX': 5000.0,
             'OMEGA_GROW': 1.5,
             'MAX_ITER': 80,}
-
+        # check that mu=0 for Bose baths; not implemented otherwise
+        if dist=='Bose' and not np.isclose(self.params['mu'],0):
+            raise NotImplementedError 'Bosonic baths are only implemented for the Cannonical distribution; set mu=0 please'
+            
         # build the bath 
         self._build_bath(dist)
         # generate the reference grid for comparison of results
