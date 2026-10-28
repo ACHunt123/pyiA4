@@ -5,6 +5,7 @@ __maintainer__ = 'A. C. Hunt'
 import numpy as np
 import matplotlib.pyplot as plt
 from utils.wAAA import WeightedAAA         
+DEBUG = False
 
 class FermiBCF:
     """
@@ -258,7 +259,7 @@ class FermiBCF:
 
         return {'+':(kap_plus, gam_plus, zeta), '-':(kap_mnus, gam_mnus, zeta)}
 
-    def compute_aaa_bcf_dan2023(self, K, w_max=100.0, n_pts=None):
+    def compute_aaa_bcf_dan2023(self, K, w_max=100.0, n_pts=1001):
         r"""Compute the fermionic bath correlation functions C^+(t) and C^-(t)
         using Dan et al., 2023 barycentric expansion (Eqs. 18-20).
         Evaluates d_j using the fitted tilde representations \tilde{f}^s and \tilde{\Delta}.
@@ -272,34 +273,37 @@ class FermiBCF:
             raise RuntimeError("Spectral density not set")
 
         beta, mu = self.beta, self.mu
-        # Barycentric fit of symmetric Fermi function f^s(w)
-        N = n_pts if n_pts % 2 != 0 else n_pts + 1
-        # Build symmetric relative offset grid
-        half_N = (N - 1) // 2
-        dw = np.linspace(-w_max, w_max, 2 * half_N + 1)
-        #  Shift by mu and explicitly clamp the center to eliminate float epsilon noise
-        w_grid = mu + dw
-        w_grid[half_N] = mu
 
-        n_half = n_pts // 2
-        # Logarithmically space points relative to mu
+        # ## Build symmetric equally-spaced grid
+        # half_N = (N - 1) // 2
+        # dw = np.linspace(-w_max, w_max, 2 * half_N + 1)
+        # #  Shift by mu and explicitly clamp the center to eliminate float epsilon noise
+        # w_grid = mu + dw
+        # w_grid[half_N] = mu
+        # w_grid=np.round(w_grid,5)
+
+        ## Build symmetric logarithmically spaced points grid
+        N = n_pts if n_pts % 2 != 0 else n_pts + 1
+        half_N = (N - 1) // 2
         w_min = 1e-6
-        w_pos = np.logspace(np.log10(w_min), np.log10(w_max), n_half)
+        w_pos = np.logspace(np.log10(w_min), np.log10(w_max), half_N)
         w_grid = np.concatenate([mu - w_pos[::-1], [mu], mu + w_pos])
 
         # w_grid = np.linspace(mu - w_max, mu + w_max, N)
         fs_grid = -0.5 * np.tanh(0.5 * beta * (w_grid - mu))
 
-        r_aaa = WeightedAAA(w_grid, fs_grid, rtol=0, mmax=K)
+        r_aaa = WeightedAAA(w_grid, fs_grid, rtol=0, mmax=K, weights=None)
         P_f_all, R_f_all = r_aaa.poles(), r_aaa.residues()
-        # Clean numerical artifact poles
-        valid = np.isfinite(P_f_all) & (np.abs(R_f_all) > 1e-12)
-        P_f_all, R_f_all = P_f_all[valid], R_f_all[valid]
+        # Discard real-axis poles (Im(P) ~ 0) and zero-residue edge artifacts (|R| ~ 0)
+        valid = (
+        np.isfinite(P_f_all) 
+        & np.isfinite(R_f_all)
+        & (np.abs(np.imag(P_f_all)) > 1e-10)  # Removes real-axis oscillating poles
+        & (np.abs(R_f_all) > 1e-12))           # Removes tiny-residue edge artifacts
+        P_f_all, R_f_all = P_f_all[valid], R_f_all[valid]     
 
-        # Extract asymptotic constant term c_0 = r(infty)
-        c0 = np.real(np.sum(r_aaa.w_bary * r_aaa.f_supp) / np.sum(r_aaa.w_bary))
-        # print(f'\n\nc0 {c0}\n\n')
-
+        # Extract asymptotic constant term shift = r(0) [this should be zero, but for some reason it is not :( - think Dan etal used symmetrized coords or sth]
+        c0 = np.sum(R_f_all / (P_f_all-mu))
 
         #  Extract ALL bath poles & residues for Delta(w) = 2 * J(w) 
         P_g_plus = self.Jw_pol_pos
@@ -319,8 +323,8 @@ class FermiBCF:
             vals = np.sum(R_g_all[:, None] / (z_arr[None, :] - P_g_all[:, None]), axis=0)
             return vals[0] if np.isscalar(z) else vals
 
-        if 0:
-            #plot the fit 
+        if DEBUG:
+            #plot the fit of the Fermi function
             import matplotlib.pyplot as plt
             plt.scatter(w_grid ,fs_grid,label='exact')
             plt.scatter(w_grid ,f_s_tilde(w_grid),label=f'AAA, K={K}')
@@ -328,8 +332,8 @@ class FermiBCF:
             plt.show()
 
         # Partition Fermi poles into UHP (sigma = +) and LHP (sigma = -)
-        is_uhp = np.imag(P_f_all) > 1e-10
-        is_lhp = np.imag(P_f_all) < -1e-10
+        is_uhp = np.imag(P_f_all) > 0
+        is_lhp = np.imag(P_f_all) < 0
         P_f_plus, R_f_plus = P_f_all[is_uhp], R_f_all[is_uhp]
         P_f_mnus, R_f_mnus = P_f_all[is_lhp], R_f_all[is_lhp]
 
@@ -355,7 +359,6 @@ class FermiBCF:
 
     def exact_Ct(self, t,  w_cutoff=1000.0, n_pts=20000,tol=1e-6, max_iter=8, branch='+'):
         """Compute exact C(t) via Fast Fourier Transform (FFT) over C(w).
-        Uses IFFT for O(N log N) speed and interpolates to requested time grid `t`.
         """
         t_arr = np.atleast_1d(t)
         max_pole_mag = np.max(np.abs(self.Jw_pol_pos)) if getattr(self, 'Jw_pol_pos', None) is not None else 10.0
@@ -416,9 +419,9 @@ class FermiBCF:
 if __name__ == '__main__':
     # Initialize object
     branch='+' #the branch to calculate
-    beta=1
-    K=8
-    mu=0
+    beta=10
+    K=19
+    mu=2
 
     # set Jw (Debye bath)
     bcf = FermiBCF(beta=beta,mu=mu)
@@ -445,7 +448,7 @@ if __name__ == '__main__':
     # --------------------------------------------------
     #  Infinite Matsubara Expansion
     # kap_mats, gam_mats, _ = bcf.compute_mats_infin_bcf(K=K)[branch]
-    kap_mats, gam_mats, _ = bcf.compute_aaa_bcf_dan2023(K, w_max=100.0, n_pts=10000)[branch]
+    kap_mats, gam_mats, _ = bcf.compute_aaa_bcf_dan2023(K, w_max=30.0, n_pts=1000)[branch]
     
     c_mats = np.sum(kap_mats[:, None] * np.exp(-gam_mats[:, None] * t[None, :]), axis=0)
     #  Exact Direct Grid Integration

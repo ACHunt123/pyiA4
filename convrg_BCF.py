@@ -57,7 +57,7 @@ class TCFConvergence:
             'distribution': 'Bose',
             'Jw_pos_residues': [1/2],
             'Jw_pos_poles':[1.j],
-            'omega_lim': 100.0,     # starting AAA/A4 support window
+            'omega_lim': 50.0,     # starting AAA/A4 support window
             'omega_ref_max': 500.0,
             'N_ref_min': 5000,      # starting AAA/A4 number of support points
             'N_ref_max': 50000,
@@ -71,9 +71,9 @@ class TCFConvergence:
 
         # Convergence controls
         self.loop = {
-            'aaa':      dict(K0=1, DK=2 if dist == 'Fermi' else 1, K_MAX=60),
+            'aaa':       dict(K0=1, DK=1, K_MAX=60),
             'ia4':       dict(K0=1, DK=1, K_MAX=60),
-            'pade':      dict(K0=4, DK=1, K_MAX=60),
+            'pade':      dict(K0=1, DK=1, K_MAX=60),
             'matsubara': dict(K0=1, DK=1, K_MAX=200),
             'OMEGA_MAX': 5000.0,
             'OMEGA_GROW': 1.5,
@@ -144,6 +144,7 @@ class TCFConvergence:
             gam, C = gam[keep], C[keep]
             # conjugate partners (for HEOM propagation)
             gam_ks = np.concatenate([gam, np.conj(gam)])
+            print(gam_ks,'\n\n\n\n')
             C_ks = np.concatenate([C, np.zeros_like(C)])
             Fermi_Dict=None
 
@@ -591,13 +592,13 @@ class TCFConvergence:
 
    
 def main():
-    """ Test scripy for iA4 vs AAA-based methods of XU etal and Dan etal"""
+    """ Test scripy for iA4 vs AAA-based methods of Xu etal and Dan etal"""
     ## general params
     beta=20
     distribution=['Fermi','Bose'][1]
     mu=0
-    methods = ['ia4','aaa']
     methods = ['pade','ia4','aaa']
+    methods = ['ia4','aaa']
     target_tol        = 1e-3   
 
     ## setup the J(w) for each distribution (they have different symetries)
@@ -616,14 +617,14 @@ def main():
                         Jw_pos_residues=Jw_pos_residues,
                         Jw_pos_poles=Jw_pos_poles,
                         distribution=distribution,
-                        quiet=True)
+                        quiet=0)
     # go time
     conv.run_multiple(methods=methods, target_tol=target_tol)
 
     # print the final summary table
     conv.print_summary()
     # save all of the results
-    # conv.save_all(show=True)
+    conv.plot(show=True)
 
 
 if __name__ == '__main__':
