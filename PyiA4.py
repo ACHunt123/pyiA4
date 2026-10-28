@@ -1,5 +1,5 @@
 __title__ = 'iA4Decomposition'
-__author__ = 'A. C. Hunt'
+__author__ = 'A. C. Hunt, K. G. Near'
 __maintainer__ = 'A. C. Hunt'
 
 import numpy as np
