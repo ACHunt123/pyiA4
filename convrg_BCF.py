@@ -81,8 +81,8 @@ class TCFConvergence:
             'MAX_ITER': 80,}
         # check that mu=0 for Bose baths; not implemented otherwise
         if dist=='Bose' and not np.isclose(self.params['mu'],0):
-            raise NotImplementedError 'Bosonic baths are only implemented for the Cannonical distribution; set mu=0 please'
-            
+            raise NotImplementedError("Bosonic baths are only implemented for the Cannonical distribution; set mu=0 please")
+
         # build the bath 
         self._build_bath(dist)
         # generate the reference grid for comparison of results
@@ -148,7 +148,6 @@ class TCFConvergence:
             gam, C = gam[keep], C[keep]
             # conjugate partners (for HEOM propagation)
             gam_ks = np.concatenate([gam, np.conj(gam)])
-            print(gam_ks,'\n\n\n\n')
             C_ks = np.concatenate([C, np.zeros_like(C)])
             Fermi_Dict=None
 
