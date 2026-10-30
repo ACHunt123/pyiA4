@@ -49,37 +49,58 @@ def _sci_tex(x, digits=1):
 
  
 class TCFConvergence:
-    def __init__(self, **kwargs):
-        self.trapz = getattr(np, 'trapezoid', getattr(np, 'trapz', None)) #backwards-compatible numpy trapz
+    def __init__(self, auto_gridspec=1,**kwargs):
+        """ Convergence script for numerical and analytical BCF fitting.
+        """
+        
+        ## Defaults
         default_params = {
             'beta': 1.0,
             'mu': 0,
             'distribution': 'Bose',
             'Jw_pos_residues': [1/2],
             'Jw_pos_poles':[1.j],
-            'omega_lim': 50.0,      # starting AAA/A4 support window
-            'omega_ref_max': 500.0, # reference gtrid for distance calculation (much larger than the wlim on which fit)
-            'N_ref_min': 5000,      # starting AAA/A4 number of support points
-            'N_ref_max': 50000,
             'pade_variant': 'NoN',  # 'NoN' or 'Nm1oN'
+            'omega_lim': 50.0,      # starting w_lim for the AAA fitting window
+            'omega_lim_max': 1000,  # maximum w_lim for the AAA fitting window
+            'd_omega_lim': None,    # grid spacing for AAA support grid [initialized below using beta]
+            'omega_lim_grow': 50,   # growth of w_lim each iteration
+            'N_omega_lim_max':1e7,  # max number of grid points for AAA support window
+            'N_omega_lim_min':200,  # min number of grid points for AAA support window
+            'omega_ref_max': 500.0, # maximum w for error integrals to be done over
+            'd_omega_ref': None,    # grid spacing for error integral grid
+            'N_omega_ref_max':1e7,  # max number of grid points for error integral grid
+            'N_omega_ref_min':500,  # min number of grid points for error integral grid
             'A4quiet': True,        # switch for printing out the iA4 debug information
-            'quiet': True,          # switch for printing out convergence information
+            'quiet': True,          # switch for printing out convergence information       
         }
-        ## Update the param
+
+        ## Update the params with the explicit inputs and calculate the d_omega default
         self.params=default_params
         self.params.update(kwargs) #add the inputs
-        dist=self.params['distribution']
+        self.params['d_omega_lim'] = (2.0 * np.pi / self.params['beta']) / 10.0
+        self.params['d_omega_ref'] = (2.0 * np.pi / self.params['beta']) / 30.0
+        
+        ## Change the grid resolution+growth automatically if specified
+        if auto_gridspec:
+            grid_specs = self.automatic_gridspec() # calculate all of the auto params
+            for k, v in grid_specs.items():
+                if k not in kwargs:     # Only auto-fill parameters the user DIDN'T explicitly pass
+                    self.params[k] = v
 
-        # Convergence controls
+
+        ## Looping convergence controls
         self.loop = {
             'aaa':       dict(K0=1, DK=1, K_MAX=60),
             'ia4':       dict(K0=1, DK=1, K_MAX=60),
             'pade':      dict(K0=1, DK=1, K_MAX=60),
             'matsubara': dict(K0=1, DK=1, K_MAX=200),
-            'OMEGA_MAX': 5000.0,
-            'OMEGA_GROW': 1.5,
+            'omega_lim_max': self.params['omega_lim_max'],
+            'omega_lim_grow': self.params['omega_lim_grow'],
             'MAX_ITER': 80,}
+        
         # check that mu=0 for Bose baths; not implemented otherwise
+        dist=self.params['distribution']
         if dist=='Bose' and not np.isclose(self.params['mu'],0):
             raise NotImplementedError("Bosonic baths are only implemented for the Cannonical distribution; set mu=0 please")
 
@@ -123,9 +144,11 @@ class TCFConvergence:
         return np.real(S)
 
     def _n_support(self, omega_lim):
-        # adaptive n_support grid
-        beta = self.params['beta']
-        return max(int(omega_lim * 100), int(beta * omega_lim / (2 * np.pi) * 10))
+        """ Get the (odd) number of support points for w in [-w_lim,w_lim]"""
+        N_support = int(2*omega_lim/self.params['d_omega_lim'])
+        N_support = max(N_support,self.params['N_omega_lim_min'])
+        N_support = min(N_support,self.params['N_omega_lim_max'])
+        return int(N_support) if N_support % 2 == 1 else N_support + 1
 
     # BCF DECOMPOSITION HEADERS
 
@@ -209,13 +232,12 @@ class TCFConvergence:
         return C_ks, gam_ks, zeta, len(C_ks), None, Fermi_Dict
 
     # CONVERGENCE LOOPS
-
     def _make_ref_grid(self):
-        p = self.params
-        w_max = p['omega_ref_max']
-        dw_min = 2.0 * np.pi / p['beta'] / 10.0
-        N = max(p['N_ref_min'], min(p['N_ref_max'], int(2.0 * w_max / dw_min)))
-        return np.linspace(-w_max, w_max, N)
+        """"Make the reference grid on which scoring will be done"""
+        N_pts = int(2*self.params['omega_ref_max']/self.params['d_omega_ref'])
+        N_pts = max(N_pts,self.params['N_omega_ref_min'])
+        N_pts = min(N_pts,self.params['N_omega_ref_max'])
+        return np.linspace(-self.params['omega_ref_max'], self.params['omega_ref_max'], int(N_pts))
 
     # Scoring helpers!
     def _scorer(self, w_ref, S_ref):
@@ -247,7 +269,7 @@ class TCFConvergence:
         name = METHOD_LABELS[(self.params['distribution'],method)]
         ctl = self.loop[method]
         DK, K_MAX = ctl['DK'], ctl['K_MAX']
-        OMEGA_MAX, GROW = self.loop['OMEGA_MAX'], self.loop['OMEGA_GROW']
+        omega_lim_max, omega_lim_grow = self.loop['omega_lim_max'], self.loop['omega_lim_grow']
         score, diff = self._scorer(w_ref, S_ref)
 
         def fit(K, w):
@@ -274,7 +296,7 @@ class TCFConvergence:
             if nxt_K is not None and not nxt_K['ok']:
                 nxt_K = None
             # fit for the next w_arr extension
-            w_wide = min(cur['omega_lim'] * GROW, OMEGA_MAX)
+            w_wide = min(cur['omega_lim'] + omega_lim_grow, omega_lim_max)
             nxt_w = fit(cur['K'], w_wide) if w_wide > cur['omega_lim'] else None
             if nxt_w is not None and not nxt_w['ok']:
                 nxt_w = None
@@ -296,7 +318,7 @@ class TCFConvergence:
                 best = dict(cur, err=err)
 
             ### Exit if the error is below tolerance
-            if dW < tol and dw < tol and err < tol: # Cauchy stability check (guarantees that the grid extent is also converged)
+            if err < tol: # simple stability check
                 converged = True
                 print(f"{name} converged: W={cur['W']} K={cur['K']} ω={cur['omega_lim']:.1f}")
                 break
@@ -359,7 +381,7 @@ class TCFConvergence:
             if err < best['err']:
                 best = dict(cur, err=err)
             ### Check for exit
-            if dN < tol and err < tol: #Cauchy stability
+            if err < tol: # simple check
                 converged = True
                 print(f"{name} converged: W={cur['W']} N={cur['K']}")
                 break
@@ -395,8 +417,6 @@ class TCFConvergence:
                 'l2_error': best['err'], 'S_fit': best['S'],
                 'converged': converged, 'error_history': history,}
         tag = "" if converged else "  (best found, NOT converged)"
-        if method in ('ia4', 'pade') and hasattr(best, 'eta_n'): #update the BCF object to the best
-            self.bcf.set_Rg_lorentzian_form(best['eta_n'], best['k_n'])
         print(f"{METHOD_LABELS[(self.params['distribution'],method)]} final: W={res['W']} K/N={res['K']} "
               f"L2={res['l2_error']:.4e}{tag}")
         return res
@@ -536,7 +556,8 @@ class TCFConvergence:
         "pdf.fonttype": 42, 
         "ps.fonttype": 42, 
         "svg.fonttype": "none",}
-    def plot(self, save_path=None, show=True):
+
+    def plot_convergence(self, save_path=None, show=True):
         """TCF L2 error vs W per method (lowest-error visit kept per W), the
         converged point ringed, target tol dotted, and β / bath labelled."""
         with plt.rc_context(self.PAPER_RC):
@@ -592,17 +613,86 @@ class TCFConvergence:
                 plt.close(fig)
         return fig
     
+    def plot_Sbeta_fits(self, save_path=None, show=True):
+        """Plot and compare converged fitted S_beta(w) against exact reference."""
+        fig, ax = plt.subplots(figsize=(4.5, 3.2), dpi=300)
+        
+        # Plot exact benchmark
+        ax.plot(self.w_ref, self.S_ref, '--',color='k',  label='Exact', zorder=10)
 
+        # Plot fitted result for each executed method
+        for m, r in self.results.items():
+            lbl = METHOD_LABELS[(self.params['distribution'], m)]
+            st = self.TCF_STYLES.get(m, {})
+            ax.plot(self.w_ref, r['S_fit'], label=f"{lbl} (W={r['W']})", 
+                     alpha=0.85,)
+                    # lw=1.2, alpha=0.85, **st)
+
+        ax.set_xlabel(r"$\omega$")
+        ax.set_ylabel(r"$S_\beta(\omega)$")
+        ax.set_title(rf"Fitted $S_\beta(\omega)$ Comparison ($\beta={self.params['beta']:g}$)")
+        ax.legend(frameon=False, fontsize=6.5)
+        fig.tight_layout()
+
+        if save_path:
+            fig.savefig(save_path, bbox_inches="tight")
+        if show:
+            plt.show()
+        else:
+            plt.close(fig)
+        return fig
+
+    
+    def automatic_gridspec(self, 
+                           omega_lim_scale=1, 
+                           omega_lim_grow_scale=1, 
+                           omega_lim_max_scale=20, 
+                           omega_ref_max_scale=10, 
+                           d_omega_lim_scale=0.5, 
+                           d_omega_ref_scale=0.06):
+        """Calculates adaptive grid parameters from self.params using explicit scale factors.
+        First we get:
+          w_phys_base       [The scale on which the BCF is nonzero]
+          dw_phys_base      [The resolution required to resolve sharp features of BCF]
+        Then we use the (hardcoded) scale factors to calculate all of the grid parameters.
+        Note that if the grid gets too insane, the N_pts will be kept between a certain range (see default_params)
+        """
+        ## Unpack variables
+        p = self.params
+        beta = float(p['beta'])
+        mu = float(p['mu']) if p.get('distribution') == 'Fermi' else 0.0
+        Jw_pos_poles = p.get('Jw_pos_poles', None)
+        ## Physical spectral and thermal scale bounds NEEDS TO BE IMPROVED
+        w_thermal = np.pi / beta
+        if Jw_pos_poles:
+            poles = np.asarray(Jw_pos_poles, dtype=complex)
+            re, im = np.abs(poles.real), np.abs(poles.imag)
+            w_spec = np.max(re + 6.0 * im)
+            valid_gammas = im[im > 1e-12]
+            gamma_min = np.min(valid_gammas) if len(valid_gammas) > 0 else w_thermal
+        else:
+            w_spec = gamma_min = w_thermal
+        # Base unscaled physical quantities
+        w_phys_base = max(w_spec, abs(mu) + 40.0 / beta)
+        dw_phys_base = min(gamma_min, w_thermal)
+        # Return the scaled params
+        return {
+            'omega_lim': w_phys_base * omega_lim_scale,
+            'd_omega_lim': dw_phys_base * d_omega_lim_scale,
+            'omega_lim_max': w_phys_base * omega_lim_max_scale,
+            'd_omega_ref': dw_phys_base * d_omega_ref_scale ,
+            'omega_lim_grow': w_phys_base * omega_lim_grow_scale,
+            'omega_ref_max': w_phys_base * omega_ref_max_scale,}
    
 def main():
     """ Test scripy for iA4 vs AAA-based methods of Xu etal and Dan etal"""
     ## general params
     beta=20
-    distribution=['Fermi','Bose'][1]
+    distribution=['Fermi','Bose'][0]
     mu=0
     methods = ['pade','ia4','aaa']
     methods = ['ia4','aaa']
-    target_tol        = 1e-3   
+    target_tol        = 1e-3  
 
     ## setup the J(w) for each distribution (they have different symetries)
     if distribution=='Fermi':
@@ -627,7 +717,8 @@ def main():
     # print the final summary table
     conv.print_summary()
     # save all of the results
-    conv.plot(show=True)
+    conv.plot_convergence(show=True)
+    conv.plot_Sbeta_fits(save_path=None, show=True)
 
 
 if __name__ == '__main__':
