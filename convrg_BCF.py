@@ -460,7 +460,7 @@ class TCFConvergence:
             row = []
             for m in ms:
                 v = self.results[m][key]
-                row.append(f"{v:.3e}" if key == 'l2_error' else str(v))
+                row.append(f"{v:.3e}" if key in ('l2_error','omega_lim') else str(v))
             print(f"{label:<12}" + "".join(f"| {v:<14}" for v in row))
         print("=" * (12 + 16 * len(ms)) + "\n")
 
@@ -644,45 +644,59 @@ class TCFConvergence:
 
     
     def automatic_gridspec(self, 
-                           omega_lim_scale=1, 
-                           omega_lim_grow_scale=1, 
-                           omega_lim_max_scale=20, 
-                           omega_ref_max_scale=10, 
+                           tail_tol=1e-3,           # Threshold for tail attenuation (1e-3 = 0.1% peak height)
+                           omega_lim_scale=1.0, 
+                           omega_lim_grow_scale=1.0, 
+                           omega_lim_max_scale=20.0, 
+                           omega_ref_max_scale=10.0, 
                            d_omega_lim_scale=0.5, 
                            d_omega_ref_scale=0.06):
-        """Calculates adaptive grid parameters from self.params using explicit scale factors.
-        First we get:
-          w_phys_base       [The scale on which the BCF is nonzero]
-          dw_phys_base      [The resolution required to resolve sharp features of BCF]
-        Then we use the (hardcoded) scale factors to calculate all of the grid parameters.
-        Note that if the grid gets too insane, the N_pts will be kept between a certain range (see default_params)
+        """Calculates scale-invariant grid parameters analytically from beta, mu, and J(w) poles
+        using explicit distribution-specific decay logic.
         """
-        ## Unpack variables
         p = self.params
-        beta = float(p['beta'])
-        mu = float(p['mu']) if p.get('distribution') == 'Fermi' else 0.0
-        Jw_pos_poles = p.get('Jw_pos_poles', None)
-        ## Physical spectral and thermal scale bounds NEEDS TO BE IMPROVED
+        beta = float(self.params['beta'])
+        dist = self.params['distribution']
+        mu = float(self.params['mu']) if dist == 'Fermi' else 0.0
+        Jw_pos_poles = self.params['Jw_pos_poles']
+
         w_thermal = np.pi / beta
-        if Jw_pos_poles:
-            poles = np.asarray(Jw_pos_poles, dtype=complex)
-            re, im = np.abs(poles.real), np.abs(poles.imag)
-            w_spec = np.max(re + 6.0 * im)
-            valid_gammas = im[im > 1e-12]
-            gamma_min = np.min(valid_gammas) if len(valid_gammas) > 0 else w_thermal
-        else:
-            w_spec = gamma_min = w_thermal
-        # Base unscaled physical quantities
-        w_phys_base = max(w_spec, abs(mu) + 40.0 / beta)
+        w_thermal_tail = np.log(1.0 / tail_tol) / beta
+
+        # Calculate Lorentzian tail limit of J(w)
+        poles = np.asarray(Jw_pos_poles, dtype=complex)
+        re, im = np.abs(poles.real), np.abs(poles.imag)
+        tail_factor = np.sqrt(1.0 / tail_tol - 1.0)
+        w_spec_tail = np.max(re + tail_factor * im)
+        valid_gammas = im[im > 1e-12]
+        gamma_min = np.min(valid_gammas) if len(valid_gammas) > 0 else w_thermal
+        
+        # Explicit distribution-dependent decay evaluation
+        if dist == 'Bose':
+            # Bosons: +w is Lorentzian (J(w)), -w is Exponential (e^-beta|w|)
+            w_pos = w_spec_tail
+            w_neg = w_thermal_tail
+        elif dist == 'Fermi':
+            # Fermions: +w is Exponential (e^-beta(w-mu)), -w is Lorentzian (J(w))
+            w_pos = abs(mu) + w_thermal_tail
+            w_neg = abs(mu) + w_spec_tail
+            #NEED TO FIGURE OUT - for some reason its way too big
+            # dividing by 4 seems to work for now
+            w_pos/=4
+            w_neg/=4
+
+        # scalars
+        w_phys_base = max(w_pos, w_neg)
         dw_phys_base = min(gamma_min, w_thermal)
-        # Return the scaled params
+
         return {
             'omega_lim': w_phys_base * omega_lim_scale,
             'd_omega_lim': dw_phys_base * d_omega_lim_scale,
             'omega_lim_max': w_phys_base * omega_lim_max_scale,
-            'd_omega_ref': dw_phys_base * d_omega_ref_scale ,
+            'd_omega_ref': dw_phys_base * d_omega_ref_scale,
             'omega_lim_grow': w_phys_base * omega_lim_grow_scale,
-            'omega_ref_max': w_phys_base * omega_ref_max_scale,}
+            'omega_ref_max': w_phys_base * omega_ref_max_scale,
+        }
    
 def main():
     """ Test scripy for iA4 vs AAA-based methods of Xu etal and Dan etal"""
