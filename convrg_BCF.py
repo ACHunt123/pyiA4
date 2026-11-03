@@ -81,12 +81,20 @@ class TCFConvergence:
         self.params['d_omega_lim'] = (2.0 * np.pi / self.params['beta']) / 10.0
         self.params['d_omega_ref'] = (2.0 * np.pi / self.params['beta']) / 30.0
         
-        ## Change the grid resolution+growth automatically if specified
+        # check that mu=0 for Bose baths; not implemented otherwise
+        dist=self.params['distribution']
+        if dist=='Bose' and not np.isclose(self.params['mu'],0):
+            raise NotImplementedError("Bosonic baths are only implemented for the Cannonical distribution; set mu=0 please")
+        if dist not in ['Bose','Fermi']: 
+            raise ValueError(f"Unsupported distribution {dist!r}; choose 'Bose' or 'Fermi'")
+
+        # build the bath 
+        self._build_bath(dist)
+        
+        ## Change the grid resolution+growth automatically if specified 
         if auto_gridspec:
-            grid_specs = self.automatic_gridspec() # calculate all of the auto params
-            for k, v in grid_specs.items():
-                if k not in kwargs:     # Only auto-fill parameters the user DIDN'T explicitly pass
-                    self.params[k] = v
+            grid_specs = self.automatic_gridspec()  
+            self.params.update(grid_specs) #add the inputs
 
 
         ## Looping convergence controls
@@ -99,23 +107,10 @@ class TCFConvergence:
             'omega_lim_grow': self.params['omega_lim_grow'],
             'MAX_ITER': 80,}
         
-        # check that mu=0 for Bose baths; not implemented otherwise
-        dist=self.params['distribution']
-        if dist=='Bose' and not np.isclose(self.params['mu'],0):
-            raise NotImplementedError("Bosonic baths are only implemented for the Cannonical distribution; set mu=0 please")
-
-        # build the bath 
-        self._build_bath(dist)
         # generate the reference grid for comparison of results
         self.w_ref = self._make_ref_grid()
-
-        if dist == 'Bose':
-            self.S_ref = np.real(self.bcf.exact_Cw(self.w_ref)*2*np.pi)
-        elif dist == 'Fermi':
-            self.S_ref = np.real(self.bcf.exact_Cw(self.w_ref,branch='-')*2*np.pi)
-        else:
-            raise ValueError(f"Unsupported distribution {dist!r}; choose 'Bose' or 'Fermi'")
-
+        self.S_ref = np.real(self.exact_Sbeta(self.w_ref))
+      
         print(f"\n[Reference] exact S_β(ω) on ω ∈ ±{self.w_ref[-1]:.3g} "
                 f"({self.w_ref.size} pts, Δω={self.w_ref[1]-self.w_ref[0]:.4g})")
 
@@ -123,12 +118,19 @@ class TCFConvergence:
         self.results={}
 
 
-    def _build_bath(self,distribution='Bose'):
-        # build the bath ONCE
-        BCF = {'Bose': BoseBCF,'Fermi': FermiBCF,}
-        self.bcf = BCF[distribution](beta=self.params['beta'],mu=self.params['mu'])
+    def _build_bath(self, distribution='Bose'):
+        BCF = {'Bose': BoseBCF, 'Fermi': FermiBCF}
+        if distribution not in BCF:
+            raise ValueError(f"Unsupported distribution {distribution!r}; choose 'Bose' or 'Fermi'")
+        self.bcf = BCF[distribution](beta=self.params['beta'], mu=self.params['mu'])
         self.bcf.set_Jw(self.params['Jw_pos_poles'], self.params['Jw_pos_residues'])
-        return
+        # np.asarray(w) handles scalars, lists, tuples, and ndarrays safely
+        if distribution == 'Bose':
+            self.exact_Cw = lambda w: self.bcf.exact_Cw(np.asarray(w))
+        else: #direct to all of the C-'s
+            self.exact_Cw = lambda w: self.bcf.exact_Cw(np.asarray(w), branch='-')
+        # make the scaled Sbeta (or Sbeta- for the Fermions)
+        self.exact_Sbeta = lambda w: np.real(self.exact_Cw(w) * 2.0 * np.pi)
 
 
     @staticmethod
@@ -644,50 +646,48 @@ class TCFConvergence:
 
     
     def automatic_gridspec(self, 
-                           tail_tol=1e-3,           # Threshold for tail attenuation (1e-3 = 0.1% peak height)
-                           omega_lim_scale=1.0, 
-                           omega_lim_grow_scale=1.0, 
-                           omega_lim_max_scale=20.0, 
-                           omega_ref_max_scale=10.0, 
-                           d_omega_lim_scale=0.5, 
-                           d_omega_ref_scale=0.06):
-        """Calculates scale-invariant grid parameters analytically from beta, mu, and J(w) poles
-        using explicit distribution-specific decay logic.
+                           spectral_decay_tol=1e-2,
+                           omega_lim_scale=1, 
+                           omega_lim_grow_scale=0, 
+                           omega_lim_max_scale=1, 
+                           omega_ref_max_scale=1, 
+                           d_omega_lim_scale=0.3, 
+                           d_omega_ref_scale=0.1):
+        """Calculates grid parameters.
+        uses dw_scale ~ min(w_1,p_1) with w_n=2pi/beta and p_1 the slowest pole of Jw
+        uses w_lim_scale defined by: i) peak positions and widths, ii) long term decay of J(w), 
+        and iii) Thermal decay of the Bose/Fermi function
+
+        Have tried to do the w_lim scale using integration of the function (out to a given percentage)
+        but was numerically horrible and also slow.
         """
-        p = self.params
-        beta = float(self.params['beta'])
-        dist = self.params['distribution']
-        mu = float(self.params['mu']) if dist == 'Fermi' else 0.0
-        Jw_pos_poles = self.params['Jw_pos_poles']
-
-        w_thermal = np.pi / beta
-        w_thermal_tail = np.log(1.0 / tail_tol) / beta
-
-        # Calculate Lorentzian tail limit of J(w)
-        poles = np.asarray(Jw_pos_poles, dtype=complex)
-        re, im = np.abs(poles.real), np.abs(poles.imag)
-        tail_factor = np.sqrt(1.0 / tail_tol - 1.0)
-        w_spec_tail = np.max(re + tail_factor * im)
-        valid_gammas = im[im > 1e-12]
-        gamma_min = np.min(valid_gammas) if len(valid_gammas) > 0 else w_thermal
         
-        # Explicit distribution-dependent decay evaluation
-        if dist == 'Bose':
-            # Bosons: +w is Lorentzian (J(w)), -w is Exponential (e^-beta|w|)
-            w_pos = w_spec_tail
-            w_neg = w_thermal_tail
-        elif dist == 'Fermi':
-            # Fermions: +w is Exponential (e^-beta(w-mu)), -w is Lorentzian (J(w))
-            w_pos = abs(mu) + w_thermal_tail
-            w_neg = abs(mu) + w_spec_tail
-            #NEED TO FIGURE OUT - for some reason its way too big
-            # dividing by 4 seems to work for now
-            w_pos/=4
-            w_neg/=4
+        p_params = self.params
+        beta, mu = float(p_params['beta']), float(p_params.get('mu', 0.0))
+        
+        # Natural log of the target spectral decay tolerance
+        L = -np.log(spectral_decay_tol)
 
-        # scalars
-        w_phys_base = max(w_pos, w_neg)
-        dw_phys_base = min(gamma_min, w_thermal)
+        ### Calculate the w_lim_scale
+        ## Sharp spectral peaks in Jw [we add 5x the widths to the pole locations]
+        w_spec = np.max(np.abs(self.bcf.Jw_pol_pos.real) + 5.0   * np.abs(self.bcf.Jw_pol_pos.imag))
+        ## J(w) decay over large w
+        # calculate decay exponent p (p=1: Drude 1/w, p=2: 1/w^2, p=3: Brownian 1/w^3)
+        p = 1
+        for m in range(8):
+            M_m = np.sum(self.bcf.Jw_res * (self.bcf.Jw_pol**m))
+            norm_scale = np.sum(np.abs(self.bcf.Jw_res) * (np.abs(self.bcf.Jw_pol)**m))
+            if norm_scale > 0 and (abs(M_m) / norm_scale) > 1e-4: # Dimensionless ratio: independent of energy units
+                p = m + 1
+                break
+        w_decay = w_spec * np.exp(L / p) # bath tail truncation limit
+        ## Thermal decay in BCF scale [How quick does the Fermi/Bose fxn become uninteresting]
+        w_thermal = abs(mu) + L / beta # e^{-beta(w-mu)} <= spectral_decay_tol
+        ## take the largest of the 3
+        w_phys_base = max(w_spec, w_thermal, w_decay)
+
+        ### Calculate the min dw to resolve features
+        dw_phys_base = min(np.min(np.abs(self.bcf.Jw_pol_pos.imag)), np.pi / beta)
 
         return {
             'omega_lim': w_phys_base * omega_lim_scale,
@@ -701,12 +701,12 @@ class TCFConvergence:
 def main():
     """ Test scripy for iA4 vs AAA-based methods of Xu etal and Dan etal"""
     ## general params
-    beta=20
-    distribution=['Fermi','Bose'][0]
+    beta=10
+    distribution=['Fermi','Bose'][1]
     mu=0
     methods = ['pade','ia4','aaa']
     methods = ['ia4','aaa']
-    target_tol        = 1e-3  
+    target_tol        = 1e-3
 
     ## setup the J(w) for each distribution (they have different symetries)
     if distribution=='Fermi':

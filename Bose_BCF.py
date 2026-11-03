@@ -270,7 +270,7 @@ class BoseBCF:
     def exact_Cw(self, w):
         """Compute exact bosonic spectral correlation function C(w) 
         much improved by KGN"""
-        w_arr = np.asarray(w, dtype=float)
+        w_arr = np.atleast_1d(w)
         beta_w = np.clip(self.beta * w_arr, -100, 100)
         denom = -np.expm1(-beta_w)
         denom[np.abs(beta_w) < 1e-10] = 1e-10  # Prevent 0/0 division at w = 0
