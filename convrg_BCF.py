@@ -77,9 +77,9 @@ class TCFConvergence:
 
         ## Update the params with the explicit inputs and calculate the d_omega default
         self.params=default_params
-        self.params.update(kwargs) #add the inputs
         self.params['d_omega_lim'] = (2.0 * np.pi / self.params['beta']) / 10.0
         self.params['d_omega_ref'] = (2.0 * np.pi / self.params['beta']) / 30.0
+        self.params.update(kwargs) #add the inputs
         
         # check that mu=0 for Bose baths; not implemented otherwise
         dist=self.params['distribution']
@@ -92,9 +92,10 @@ class TCFConvergence:
         self._build_bath(dist)
         
         ## Change the grid resolution+growth automatically if specified 
+        # OVERWRITES INPUTS
         if auto_gridspec:
             grid_specs = self.automatic_gridspec()  
-            self.params.update(grid_specs) #add the inputs
+            self.params.update(grid_specs) 
 
 
         ## Looping convergence controls
@@ -175,15 +176,17 @@ class TCFConvergence:
             gam_ks = np.concatenate([gam, np.conj(gam)])
             C_ks = np.concatenate([C, np.zeros_like(C)])
             Fermi_Dict=None
+            W=len(C_ks)
 
         elif dist=='Fermi':
             Fermi_Dict = self.bcf.compute_aaa_bcf_dan2023(K,w_max=omega_lim,n_pts=N)
             (C_ks, gam_ks, zeta) = Fermi_Dict['-'] #the Cks and gamks to be converged are the - branch
+            W=2*len(C_ks)
                          
         else:
             raise ValueError(f"Unsupported distribution {dist!r}; choose 'Bose' or 'Fermi'")
 
-        return C_ks, gam_ks, zeta, len(C_ks), N, Fermi_Dict
+        return C_ks, gam_ks, zeta, W, N, Fermi_Dict
 
     def fit_ia4(self, K, omega_lim):
         """ ia4 fitting of BCF, implemented for both Bosons and Fermions"""
@@ -201,14 +204,16 @@ class TCFConvergence:
             self.bcf.set_Rg_lorentzian_form(eta_n, k_n)
             C_ks, gam_ks, zeta = self.bcf.compute_bcf()
             Fermi_Dict = None
+            W=len(C_ks)
         elif dist == 'Fermi':
             self.bcf.set_F_lorentzian_form(eta_n, k_n)
             Fermi_Dict = self.bcf.compute_bcf()
             C_ks, gam_ks, zeta = Fermi_Dict['-']
+            W=2*len(C_ks)
         else:
             raise ValueError(f"Unsupported distribution {dist!r}; choose 'Bose' or 'Fermi'")
 
-        return C_ks, gam_ks, zeta, len(C_ks), N, Fermi_Dict
+        return C_ks, gam_ks, zeta, W, N, Fermi_Dict
 
     def fit_pade(self, N_pade, omega_lim=None):
         """ Pade fitting of BCF, implemented for only Bosons"""
@@ -227,11 +232,13 @@ class TCFConvergence:
         if self.params['distribution']=='Bose':
             C_ks, gam_ks, zeta = self.bcf.compute_mats_infin_bcf(N_mats)
             Fermi_Dict=None
+            W=len(C_ks)
         elif self.params['distribution']=='Fermi':
             Fermi_Dict = self.bcf.compute_mats_infin_bcf(N_mats)
             (C_ks, gam_ks, zeta) = Fermi_Dict['-'] #the Cks and gamks to be converged are the - branch
+            W=2*len(C_ks)
                     
-        return C_ks, gam_ks, zeta, len(C_ks), None, Fermi_Dict
+        return C_ks, gam_ks, zeta, W, None, Fermi_Dict
 
     # CONVERGENCE LOOPS
     def _make_ref_grid(self):
@@ -702,7 +709,7 @@ def main():
     """ Test scripy for iA4 vs AAA-based methods of Xu etal and Dan etal"""
     ## general params
     beta=10
-    distribution=['Fermi','Bose'][1]
+    distribution=['Fermi','Bose'][0]
     mu=0
     methods = ['pade','ia4','aaa']
     methods = ['ia4','aaa']
