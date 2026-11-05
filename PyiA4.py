@@ -36,7 +36,7 @@ class iA4Decomposition():
     where :math:`k_n` and :math:`\\eta_n` are the iA4 coefficients.
 
     """
-    def __init__(self,beta, J_func, K=4,mu=0,w_max=None,N_support=10000,distribution='Bose',quiet=True):
+    def __init__(self,beta, J_func, K=4,mu=0,w_max=None,N_support=10000,distribution='Bose',quiet=True,weight_fit=True):
         """
         Initialize an iA4 spectral decomposition.
 
@@ -72,6 +72,7 @@ class iA4Decomposition():
         # distribution parameters (Bose/Fermi)
         self.distribution=distribution
         self.quiet = quiet
+        self.weight_fit = weight_fit
 
     def _log(self, *args, **kwargs):
         """Helper for printing"""
@@ -181,10 +182,11 @@ class iA4Decomposition():
                 self.Fx = self.Fp + 0j    
                 self.weights = self.support*self.J_func(self.support+self.mu) #weights from shifting w <- w-mu in integral
                 self.decomposed_func='Fermi Pole Function'
-
             else:
                raise ValueError( f"Unknown distribution '{self.distribution}'. "
                                 "Expected 'Bose' or 'Fermi'.")
+            if self.weight_fit==False: #remove J(w) weighting if specified
+                self.weights = np.ones_like(self.support)
                                             
             # Compute residues and poles (complex)
             support = self.support+ 0j    
@@ -196,18 +198,25 @@ class iA4Decomposition():
             pol_pos = self.pol[mask]
             eta_n = np.sqrt(-np.real(pol_pos))
 
-            ### Do normal least-squares projection (normal A4, but with weighting)
+            ### Do weighted least-squares projection (normal A4, but with weighting)
             # Calculate the basis functions
             phi = np.zeros((len(support), len(pol_pos)+1), dtype=complex)
             phi[:, 0] = 1
             for j in range(len(pol_pos)):
                 phi[:, j+1] = 1 / (support**2 + eta_n[j]**2)
-            # Project the error onto the basis functions 
-            k_n, residuals, rank, s = np.linalg.lstsq(phi, self.Fx, rcond=None)    
+            sqrt_w = np.sqrt(self.weights)
+            # Scale phi and self.Fx by sqrt(weights)
+            phi_weighted = phi * sqrt_w[:, np.newaxis]
+            Fx_weighted = self.Fx * sqrt_w
+            # Project the weighted error onto the weighted basis functions
+            k_n, residuals, rank, s = np.linalg.lstsq(phi_weighted, Fx_weighted, rcond=None)
+
             # Make sure k_n and eta_n are real
             self.k_n = np.real(k_n)
             self.eta_n = np.real(eta_n)
-            fit_A4 = phi @ k_n
+
+            # Reconstruct fitted curve using original unweighted basis functions
+            fit_A4 = phi @ self.k_n
 
             ### Do weighted varpro to optimize instead (iA4)
             refiner = weightedVarPro(support=support, F=self.Fx , weights=self.weights)

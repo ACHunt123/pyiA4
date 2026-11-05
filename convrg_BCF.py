@@ -21,6 +21,7 @@ from utils.Pade import padeNoN, padeNm1oN
 METHOD_LABELS = {
     ('Bose', 'aaa'):       'Boson Xu et al. AAA',
     ('Bose', 'ia4'):       'Boson iA4',
+    ('Bose', 'unweighted_ia4'):       'Bosonic unweighted iA4',
     ('Bose', 'pade'):      'Boson Padé',
     ('Bose', 'matsubara'): 'Boson Matsubara',
     
@@ -102,6 +103,7 @@ class TCFConvergence:
         self.loop = {
             'aaa':       dict(K0=1, DK=1, K_MAX=60),
             'ia4':       dict(K0=1, DK=1, K_MAX=60),
+            'unweighted_ia4':       dict(K0=1, DK=1, K_MAX=60),
             'pade':      dict(K0=1, DK=1, K_MAX=60),
             'matsubara': dict(K0=1, DK=1, K_MAX=200),
             'omega_lim_max': self.params['omega_lim_max'],
@@ -188,7 +190,7 @@ class TCFConvergence:
 
         return C_ks, gam_ks, zeta, W, N, Fermi_Dict
 
-    def fit_ia4(self, K, omega_lim):
+    def fit_ia4(self, K, omega_lim, weight_fit=True):
         """ ia4 fitting of BCF, implemented for both Bosons and Fermions"""
         p = self.params
         dist = p['distribution']
@@ -197,7 +199,7 @@ class TCFConvergence:
         # Compute iA4 decomposition ONCE
         a4 = iA4Decomposition(beta=p['beta'], mu=p['mu'], 
             J_func=self.bcf.J, K=K,w_max=omega_lim, 
-            N_support=N // 2 + 1,distribution=dist,quiet=p['A4quiet'])
+            N_support=N // 2 + 1,distribution=dist,quiet=p['A4quiet'],weight_fit=weight_fit)
         eta_n, k_n = a4.compute(doplot=False)
 
         if dist == 'Bose':
@@ -214,6 +216,11 @@ class TCFConvergence:
             raise ValueError(f"Unsupported distribution {dist!r}; choose 'Bose' or 'Fermi'")
 
         return C_ks, gam_ks, zeta, W, N, Fermi_Dict
+
+    def fit_unweighted_ia4(self, K, omega_lim):
+            """ ia4 fitting of BCF, implemented for both Bosons and Fermions
+            with the Weight function set to 1"""
+            return self.fit_ia4(K, omega_lim, weight_fit=False)
 
     def fit_pade(self, N_pade, omega_lim=None):
         """ Pade fitting of BCF, implemented for only Bosons"""
@@ -445,6 +452,7 @@ class TCFConvergence:
             DISPATCH = {
             'aaa':       (self._joint_loop, self.fit_aaa),
             'ia4':        (self._joint_loop, self.fit_ia4),
+            'unweighted_ia4':        (self._joint_loop, self.fit_unweighted_ia4),
             'pade':      (self._order_loop, self.fit_pade),
             'matsubara': (self._order_loop, self.fit_matsubara),}
             if method not in DISPATCH:
@@ -539,6 +547,7 @@ class TCFConvergence:
     ### Plotting 
     # Linestyles
     TCF_STYLES = {
+        'unweighted_ia4':        dict(color="#b0a72c", ls="-",  marker="x"),
         'ia4':        dict(color="#2c6fb0", ls="-",  marker="o"),
         'aaa':       dict(color="#c8612a", ls="--", marker="s"),
         'pade':      dict(color="#6a8f3a", ls="-.", marker="^"),
@@ -572,7 +581,7 @@ class TCFConvergence:
         with plt.rc_context(self.PAPER_RC):
             fig, ax = plt.subplots()
             finals = []
-            for m in ('ia4', 'aaa', 'pade', 'matsubara'):     # dynamics_sim order
+            for m in ('ia4','unweighted_ia4', 'aaa', 'pade', 'matsubara'):     # dynamics_sim order
                 r = self.results.get(m)
                 if not r:
                     continue
@@ -708,11 +717,11 @@ class TCFConvergence:
 def main():
     """ Test scripy for iA4 vs AAA-based methods of Xu etal and Dan etal"""
     ## general params
-    beta=10
-    distribution=['Fermi','Bose'][0]
+    beta=100
+    distribution=['Fermi','Bose'][1]
     mu=0
     methods = ['pade','ia4','aaa']
-    methods = ['ia4','aaa']
+    methods = ['unweighted_ia4','ia4','aaa']
     target_tol        = 1e-3
 
     ## setup the J(w) for each distribution (they have different symetries)
