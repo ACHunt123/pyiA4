@@ -259,20 +259,23 @@ class FermiBCF:
 
         return {'+':(kap_plus, gam_plus, zeta), '-':(kap_mnus, gam_mnus, zeta)}
 
-    def compute_aaa_bcf_dan2023(self, K, w_max=100.0, n_pts=1001):
+    def compute_aaa_bcf_dan2023(self, K, w_max=100.0, n_pts=1001,weight_AAA_fit=False):
         r"""Compute the fermionic bath correlation functions C^+(t) and C^-(t)
         using Dan et al., 2023 barycentric expansion (Eqs. 18-20).
         Evaluates d_j using the fitted tilde representations \tilde{f}^s and \tilde{\Delta}.
 
         I can't seem to understand how they managed to get c0 to 0 though ?!
 
-        I keep getting a nonzero one, which when added to the approximant gives the correct final answer.
-        This is clearly some sort of grid finessing that needs to be done
+        The constant doesn't effect any of the contour integrals in their method, and only is important
+        when evaluated residues on the fs. As they use the baryrat rational approximation function, they 
+        will implicitly include it in the evaluation - hence we have too!
+        
         """
         if self.Jw_pol is None:
             raise RuntimeError("Spectral density not set")
 
         beta, mu = self.beta, self.mu
+        N = n_pts if n_pts % 2 != 0 else n_pts + 1
 
         # ## Build symmetric equally-spaced grid
         # half_N = (N - 1) // 2
@@ -292,7 +295,10 @@ class FermiBCF:
         # w_grid = np.linspace(mu - w_max, mu + w_max, N)
         fs_grid = -0.5 * np.tanh(0.5 * beta * (w_grid - mu))
 
-        r_aaa = WeightedAAA(w_grid, fs_grid, rtol=0, mmax=K, weights=None)
+        if weight_AAA_fit ==True:
+            r_aaa = WeightedAAA(w_grid, fs_grid, rtol=0, mmax=K, weights=self.J(w_grid))
+        else:
+            r_aaa = WeightedAAA(w_grid, fs_grid, rtol=0, mmax=K, weights=None)
         P_f_all, R_f_all = r_aaa.poles(), r_aaa.residues()
         # Discard real-axis poles (Im(P) ~ 0) and zero-residue edge artifacts (|R| ~ 0)
         valid = (
@@ -339,7 +345,7 @@ class FermiBCF:
 
         #  Construct C^+ branch (sigma = +1) via Eq. (20a,b)
         nu_g_plus = -1j * P_g_plus
-        d_g_plus  = 1j * R_g_plus * (0.5 + f_s_tilde(P_g_plus))
+        d_g_plus  = 1j * R_g_plus * (0.5 + f_s_tilde(P_g_plus)) #they use the rational approximant directly (thus including c0)
         nu_f_plus = -1j * P_f_plus
         d_f_plus  = 1j * R_f_plus * Delta_tilde(P_f_plus)
         gam_plus = np.concatenate([nu_g_plus, nu_f_plus])
