@@ -1,5 +1,5 @@
 __title__ = 'BCF_convergence'
-__author__ = 'K. G. Near, A. C. Hunt'
+__author__ = 'K. G. Near'
 __maintainer__ = 'A. C. Hunt'
 
 DEBUG=False # debug flag for plotting during convergence
@@ -8,7 +8,7 @@ import os,io,contextlib,warnings,logging,re
 warnings.filterwarnings("ignore", message=".*timestamp seems very low.*")
 logging.getLogger('fontTools').setLevel(logging.ERROR)
 import numpy as np
-from scipy.integrate import simpson
+from scipy.integrate import quad_vec
 import matplotlib.pyplot as plt
 
 from PyiA4 import iA4Decomposition         
@@ -16,17 +16,23 @@ from Bose_BCF import BoseBCF
 from Fermi_BCF import FermiBCF               
 from utils.wAAA import WeightedAAA         
 from utils.Pade import padeNoN, padeNm1oN
+from utils.VarPro4AAA import RealRationalVarPro
 
 
 METHOD_LABELS = {
     ('Bose', 'aaa'):       'Boson Xu et al. AAA',
+    ('Bose', 'vpaaa'):     'AAA + variable projection',
     ('Bose', 'ia4'):       'Boson iA4',
     ('Bose', 'unweighted_ia4'):       'Bosonic unweighted iA4',
     ('Bose', 'pade'):      'Boson Padé',
+    ('Bose', 'weighted_aaa'):      'NOT IMPLEMENTED',
     ('Bose', 'matsubara'): 'Boson Matsubara',
     
     ('Fermi', 'aaa'):      'Fermi (-) Dan et al. AAA',
+    ('Fermi', 'weighted_aaa'):      'Fermi (-) Dan et al. weighted AAA',
+    ('Fermi', 'vpaaa'):      'Fermi (-) fs AAA + VP',
     ('Fermi', 'ia4'):      'Fermi (-) iA4',
+    ('Fermi', 'unweighted_ia4'):      'Fermi (-) unweighted iA4',
     ('Fermi', 'pade'):     'NOT IMPLEMENTED',
     ('Fermi', 'matsubara'):'Fermi Matsubara',
 }
@@ -62,13 +68,10 @@ class TCFConvergence:
             'Jw_pos_residues': [1/2],
             'Jw_pos_poles':[1.j],
             'pade_variant': 'NoN',  # 'NoN' or 'Nm1oN'
-            'omega_lim': 50.0,      # starting w_lim for the AAA fitting window
-            'omega_lim_max': 1000,  # maximum w_lim for the AAA fitting window
+            'omega_lim': 50.0,      # w_lim: window for the fits (AAA/iA4 support) and the error integrals
             'd_omega_lim': None,    # grid spacing for AAA support grid [initialized below using beta]
-            'omega_lim_grow': 50,   # growth of w_lim each iteration
             'N_omega_lim_max':1e7,  # max number of grid points for AAA support window
             'N_omega_lim_min':200,  # min number of grid points for AAA support window
-            'omega_ref_max': 500.0, # maximum w for error integrals to be done over
             'd_omega_ref': None,    # grid spacing for error integral grid
             'N_omega_ref_max':1e7,  # max number of grid points for error integral grid
             'N_omega_ref_min':500,  # min number of grid points for error integral grid
@@ -78,9 +81,12 @@ class TCFConvergence:
 
         ## Update the params with the explicit inputs and calculate the d_omega default
         self.params=default_params
-        self.params['d_omega_lim'] = (2.0 * np.pi / self.params['beta']) / 10.0
-        self.params['d_omega_ref'] = (2.0 * np.pi / self.params['beta']) / 30.0
         self.params.update(kwargs) #add the inputs
+        # grid spacing defaults use the (possibly user supplied) beta
+        if self.params['d_omega_lim'] is None:
+            self.params['d_omega_lim'] = (2.0 * np.pi / self.params['beta']) / 10.0
+        if self.params['d_omega_ref'] is None:
+            self.params['d_omega_ref'] = (2.0 * np.pi / self.params['beta']) / 30.0
         
         # check that mu=0 for Bose baths; not implemented otherwise
         dist=self.params['distribution']
@@ -92,7 +98,7 @@ class TCFConvergence:
         # build the bath 
         self._build_bath(dist)
         
-        ## Change the grid resolution+growth automatically if specified 
+        ## Change the grid resolution automatically if specified 
         # OVERWRITES INPUTS
         if auto_gridspec:
             grid_specs = self.automatic_gridspec()  
@@ -102,12 +108,12 @@ class TCFConvergence:
         ## Looping convergence controls
         self.loop = {
             'aaa':       dict(K0=1, DK=1, K_MAX=60),
+            'vpaaa':       dict(K0=1, DK=1, K_MAX=60),
             'ia4':       dict(K0=1, DK=1, K_MAX=60),
             'unweighted_ia4':       dict(K0=1, DK=1, K_MAX=60),
+            'weighted_aaa':       dict(K0=1, DK=1, K_MAX=60),
             'pade':      dict(K0=1, DK=1, K_MAX=60),
             'matsubara': dict(K0=1, DK=1, K_MAX=200),
-            'omega_lim_max': self.params['omega_lim_max'],
-            'omega_lim_grow': self.params['omega_lim_grow'],
             'MAX_ITER': 80,}
         
         # generate the reference grid for comparison of results
@@ -190,6 +196,66 @@ class TCFConvergence:
 
         return C_ks, gam_ks, zeta, W, N, Fermi_Dict
 
+    def fit_vpaaa(self, K, omega_lim):
+        """ BOSONS: AAA fitting of FT-BCf, IMPROVED. 
+            FERMIONS: Not implemented"""
+        N = self._n_support(omega_lim)
+        dist = self.params['distribution']
+        w = np.linspace(-omega_lim, omega_lim, N)
+        if dist == 'Bose':
+            F = np.real(self.bcf.exact_Cw(w) * 2 * np.pi)
+            r = WeightedAAA(w, F, rtol=0, mmax=K, weights=None)
+            z, xi = r.poles(), r.residues()
+            keep = (np.imag(z) < -1e-10) & (np.abs(xi) > 1e-10) \
+                & np.isfinite(z) & np.isfinite(xi)  # Froissart doublets cleanup
+
+            varpro = RealRationalVarPro(w, F)
+            sigma, omega, k, residual = varpro.fit(z[keep], xi[keep])
+
+            zeta = float(k[0])
+            u, v = k[1::2], k[2::2]
+            gam = omega + 1j * sigma
+            C = 0.5 * (v - 1j * u)
+
+            keep = (np.real(gam) > 1e-8) & (np.abs(C) > 1e-10)
+            gam, C = gam[keep], C[keep]
+            # conjugate partners (for HEOM propagation)
+            gam_ks = np.concatenate([gam, np.conj(gam)])
+            C_ks = np.concatenate([C, np.zeros_like(C)])
+            Fermi_Dict = None
+            W = len(C_ks)
+
+        elif dist == 'Fermi':
+            Fermi_Dict = self.bcf.compute_iaaa_bcf_dan2023(K,w)
+            (C_ks, gam_ks, zeta) = Fermi_Dict['-'] #the Cks and gamks to be converged are the - branch
+            W=2*len(C_ks)
+                             
+
+
+        else:
+            raise ValueError(f"Unsupported distribution {dist!r}; choose 'Bose' or 'Fermi'")
+
+        return C_ks, gam_ks, zeta, W, N, Fermi_Dict
+
+
+    def fit_weighted_aaa(self, K, omega_lim):
+            """ BOSONS: NotImplemented (makes no sense)
+                FERMIONS: Weighted AAA fitting of Fermi function, a la Dan etal"""
+            N = self._n_support(omega_lim)
+            dist=self.params['distribution']
+            if dist=='Bose':
+                raise NotImplementedError (f"{self.method!r} only implemented for Fermions")
+    
+            elif dist=='Fermi':
+                Fermi_Dict = self.bcf.compute_aaa_bcf_dan2023(K,w_max=omega_lim,n_pts=N,weight_AAA_fit=True)
+                (C_ks, gam_ks, zeta) = Fermi_Dict['-'] #the Cks and gamks to be converged are the - branch
+                W=2*len(C_ks)
+                             
+            else:
+                raise ValueError(f"Unsupported distribution {dist!r}; choose 'Bose' or 'Fermi'")
+    
+            return C_ks, gam_ks, zeta, W, N, Fermi_Dict
+
     def fit_ia4(self, K, omega_lim, weight_fit=True):
         """ ia4 fitting of BCF, implemented for both Bosons and Fermions"""
         p = self.params
@@ -199,7 +265,7 @@ class TCFConvergence:
         # Compute iA4 decomposition ONCE
         a4 = iA4Decomposition(beta=p['beta'], mu=p['mu'], 
             J_func=self.bcf.J, K=K,w_max=omega_lim, 
-            N_support=N // 2 + 1,distribution=dist,quiet=p['A4quiet'],weight_fit=weight_fit)
+            N_support=N if dist=='Fermi' else N // 2 + 1,distribution=dist,quiet=p['A4quiet'],weight_fit=weight_fit)
         eta_n, k_n = a4.compute(doplot=False)
 
         if dist == 'Bose':
@@ -250,15 +316,33 @@ class TCFConvergence:
     # CONVERGENCE LOOPS
     def _make_ref_grid(self):
         """"Make the reference grid on which scoring will be done"""
-        N_pts = int(2*self.params['omega_ref_max']/self.params['d_omega_ref'])
+        N_pts = int(2*self.params['omega_lim']/self.params['d_omega_ref'])
         N_pts = max(N_pts,self.params['N_omega_ref_min'])
         N_pts = min(N_pts,self.params['N_omega_ref_max'])
-        return np.linspace(-self.params['omega_ref_max'], self.params['omega_ref_max'], int(N_pts))
+        return np.linspace(-self.params['omega_lim'], self.params['omega_lim'], int(N_pts))
 
     # Scoring helpers!
     def _scorer(self, w_ref, S_ref):
-        # Simpson's rule integration
-        norm = max(simpson(S_ref**2, x=w_ref), 1e-14)
+        """ Error integrals over [-w_lim, w_lim] by adaptive Gauss-Kronrod quadrature (quad_vec).
+        Breakpoints are put at each sharp feature (centre x, width h) at x, x+-h, x+-10h: the
+        Bose/Fermi step at mu (h=1/beta), the J(w) poles and the fitted poles. Without the +-h
+        points an interval ending at a narrow step can falsely 'converge' with all its nodes on the
+        flat side. w_ref is only used for the sanity check and for the stored/plotted S_fit."""
+        L = self.params['omega_lim']
+
+        def features(centres, widths):
+            return [x + s*h for x, h in zip(np.real(centres), np.abs(widths)) for s in (0, -1, 1, -10, 10)]
+        base_pts = features([self.params['mu'], *np.real(self.bcf.Jw_pol_pos)],
+                            [1/self.params['beta'], *np.imag(self.bcf.Jw_pol_pos)])
+
+        def integrate(f, peaks, epsabs=0.0):
+            pts = sorted({float(x) for x in [*base_pts, *peaks] if -L < x < L})
+            return quad_vec(lambda w: f(np.atleast_1d(w))[0], -L, L, points=pts,
+                            epsrel=1e-8, epsabs=epsabs, limit=10000)[0]
+
+        # S functions are carried around as (callable, peak positions)
+        exact = (lambda w: self.exact_Sbeta(w), [])
+        norm = max(integrate(lambda w: exact[0](w)**2, []), 1e-14)
         amp = np.max(np.abs(S_ref)) * 1000.0 + 1.0
 
         def score(fit_out):
@@ -271,141 +355,76 @@ class TCFConvergence:
                 plt.plot(w_ref, S_ref, 'k--', label='Exact')
                 plt.plot(w_ref, S, 'r-', label='Fit')
                 plt.legend(); plt.pause(1);plt.clf()
-            return S, ok
+            # S(w) peaks at w = Im(gam) with width Re(gam) for each exponential
+            S_fn = (lambda w: self.Sw_fitted(C, gam, w, zeta), features(np.imag(gam), np.real(gam)))
+            return S, ok, S_fn
 
-        def diff(S1, S2):
-            return simpson((S1 - S2)**2, x=w_ref) / norm
+        def diff(A, B):
+            """ Relative L2 difference between two (callable, peaks) S functions"""
+            (fA, pA), (fB, pB) = A, B
+            # absolute tolerance far below any useful convergence tolerance
+            return integrate(lambda w: (fA(w) - fB(w))**2, pA + pB, epsabs=1e-12*norm) / norm
 
-        return score, diff
+        return score, diff, exact
 
-    def _joint_loop(self, method, fit_fn, w_ref, S_ref, tol):
-        """ Grow width and w_lim together calculating change in error 
-        each step, moving in the largest error direction"""
-        
-        name = METHOD_LABELS[(self.params['distribution'],method)]
-        ctl = self.loop[method]
-        DK, K_MAX = ctl['DK'], ctl['K_MAX']
-        omega_lim_max, omega_lim_grow = self.loop['omega_lim_max'], self.loop['omega_lim_grow']
-        score, diff = self._scorer(w_ref, S_ref)
-
-        def fit(K, w):
-            out = fit_fn(K, w)
-            S, ok = score(out)
-            return dict(C=out[0], gam=out[1], zeta=out[2], W=out[3], N=out[4],
-                        K=K, omega_lim=w, S=S, ok=ok, Fermi_Dict=out[5])
-
-        # omega_lim = max(self.params['omega_lim'], 15.0 * self.params['gamma'])
-        omega_lim = self.params['omega_lim'] 
-        ### Do the first starting fit, initialized as the current ('curr') one
-        cur = fit(ctl['K0'], omega_lim)
-        cur['err'] = diff(cur['S'], S_ref)
-        best = dict(cur)
-        history = []
-        converged = False
-
-        print(f"\n--- {name}: joint (W, ω) convergence ---")
-        for it in range(self.loop['MAX_ITER']):
-
-            ### Fit for the next values of K and w_lim
-            # fit for the next K value
-            nxt_K = fit(cur['K'] + DK, cur['omega_lim']) if cur['K'] + DK <= K_MAX else None
-            if nxt_K is not None and not nxt_K['ok']:
-                nxt_K = None
-            # fit for the next w_arr extension
-            w_wide = min(cur['omega_lim'] + omega_lim_grow, omega_lim_max)
-            nxt_w = fit(cur['K'], w_wide) if w_wide > cur['omega_lim'] else None
-            if nxt_w is not None and not nxt_w['ok']:
-                nxt_w = None
-
-            ### Error calculations
-            # error change between fits when W+=1
-            dW = diff(cur['S'], nxt_K['S']) if nxt_K else 0.0 
-            #  error change between fits when w_arr extended
-            dw = diff(cur['S'], nxt_w['S']) if nxt_w else 0.0
-            # Calculate the error between the current fit and the exact function
-            err = diff(cur['S'], S_ref)
-
-            ## add the results to the history
-            history.append((cur['K'], cur['W'], cur['omega_lim'], err))
-            print(f"[{name:<4} #{it+1:02d}] K={cur['K']} ω={cur['omega_lim']:.1f} "
-                  f"W={cur['W']} | δW={dW:.3e}  δω={dw:.3e}  δexact={err:.3e}")
-            # store the best fit so far
-            if err < best['err']:
-                best = dict(cur, err=err)
-
-            ### Exit if the error is below tolerance
-            if err < tol: # simple stability check
-                converged = True
-                print(f"{name} converged: W={cur['W']} K={cur['K']} ω={cur['omega_lim']:.1f}")
-                break
-
-            ### Update the K and w_lim if the error change between fits is above tolerance
-            steps = {}
-            if dW >= tol and nxt_K is not None: steps['W'] = (dW, nxt_K) 
-            if dw >= tol and nxt_w is not None: steps['omega'] = (dw, nxt_w)
-            
-            if steps:
-                cur = max(steps.values(), key=lambda v: v[0])[1] # next iteration steps in the direction of the largest error change
-            elif nxt_K is not None:
-                cur = nxt_K # if neither cauchy error changes are big enough, but we are not overall converged, default to just adding on another pole
-            else:
-                break  # Reached K_max or nxt_K was invalid -> stop looping
-        else:
-            print(f"  [!] {name}: max iterations ({self.loop['MAX_ITER']}) reached.")
-
-        return self._finish(method, best, history, converged)
-
-    def _order_loop(self, method, fit_fn, w_ref, S_ref, tol):
-        """ Grow width untill convergence"""
+    def _loop(self, method, fit_fn, w_ref, S_ref, tol):
+        """ Add poles (K += DK) at fixed w_lim until the error to the exact S(w) is below tol.
+        Methods without a fitting grid (Pade, Matsubara) ignore omega_lim and return N=None."""
 
         name = METHOD_LABELS[(self.params['distribution'],method)]
         ctl = self.loop[method]
         DK, K_MAX = ctl['DK'], ctl['K_MAX']
-        score, diff = self._scorer(w_ref, S_ref)
+        omega_lim = self.params['omega_lim']
+        score, diff, exact = self._scorer(w_ref, S_ref)
 
-        def fit(N):
-            out = fit_fn(N)
-            S, ok = score(out)
-            return dict(C=out[0], gam=out[1], zeta=out[2], W=out[3], N=None,
-                        K=N, omega_lim=None, S=S, ok=ok, Fermi_Dict=out[5])
+        def fit(K):
+            out = fit_fn(K, omega_lim)
+            S, ok, S_fn = score(out)
+            return dict(C=out[0], gam=out[1], zeta=out[2], W=out[3], N=out[4], K=K,
+                        omega_lim=omega_lim if out[4] is not None else None,
+                        S=S, S_fn=S_fn, ok=ok, Fermi_Dict=out[5])
 
         ### Do the first starting fit, initialized as the current ('curr') one
         cur = fit(ctl['K0'])
-        cur['err'] = diff(cur['S'], S_ref)
+        cur['err'] = diff(cur['S_fn'], exact) if cur['ok'] else np.inf
         best = dict(cur)
         history = []
         converged = False
+        w_str = lambda r: "" if r['omega_lim'] is None else f" ω={r['omega_lim']:.1f}"
 
-        print(f"\n--- {name}: N convergence ---")
+        print(f"\n--- {name}: K convergence{w_str(cur)} ---")
         for it in range(self.loop['MAX_ITER']):
 
-            ### Fit for the next values of K 
+            ### Fit for the next value of K
             nxt = fit(cur['K'] + DK) if cur['K'] + DK <= K_MAX else None
             if nxt is not None and not nxt['ok']:
                 nxt = None
-            ### calculate errors
-            # error difference
-            dN = diff(cur['S'], nxt['S']) if nxt else 0.0
-            # error from the exact
-            err = diff(cur['S'], S_ref)
 
-            # add results to the history
-            history.append((cur['K'], cur['W'], None, err))
-            print(f"[{name:<4} #{it+1:02d}] N={cur['K']} W={cur['W']} | "
-                  f"δN={dN:.3e}  δexact={err:.3e}")
-            # if necessary update the best fit
-            if err < best['err']:
+            ### Error calculations
+            # error change between fits when K+=DK
+            dK = diff(cur['S_fn'], nxt['S_fn']) if nxt else 0.0
+            # error between the current fit and the exact function
+            err = diff(cur['S_fn'], exact)
+
+            ## add the results to the history
+            history.append((cur['K'], cur['W'], cur['omega_lim'], err))
+            print(f"[{name:<4} #{it+1:02d}] K={cur['K']}{w_str(cur)} "
+                  f"W={cur['W']} | δK={dK:.3e}  δexact={err:.3e}")
+            # store the best fit so far
+            if cur['ok'] and err < best['err']:
                 best = dict(cur, err=err)
-            ### Check for exit
-            if err < tol: # simple check
+
+            ### Exit if the error is below tolerance
+            if err < tol:
                 converged = True
-                print(f"{name} converged: W={cur['W']} N={cur['K']}")
+                print(f"{name} converged: W={cur['W']} K={cur['K']}{w_str(cur)}")
                 break
 
+            ### Add on another pole
             if nxt is not None:
                 cur = nxt
             else:
-                break
+                break  # Reached K_max or nxt was invalid -> stop looping
         else:
             print(f"  [!] {name}: max iterations ({self.loop['MAX_ITER']}) reached.")
 
@@ -448,19 +467,20 @@ class TCFConvergence:
             self.target_tol = target_tol
             print(f"\n{'='*16} TCF L2 {METHOD_LABELS[(self.params['distribution'],method)]} convergence (target {target_tol:.1e}) {'='*16}")
  
-            # dictionary for which fit function / looping method to use
+            # dictionary for which fit function to use
             DISPATCH = {
-            'aaa':       (self._joint_loop, self.fit_aaa),
-            'ia4':        (self._joint_loop, self.fit_ia4),
-            'unweighted_ia4':        (self._joint_loop, self.fit_unweighted_ia4),
-            'pade':      (self._order_loop, self.fit_pade),
-            'matsubara': (self._order_loop, self.fit_matsubara),}
+            'aaa':            self.fit_aaa,
+            'vpaaa':          self.fit_vpaaa,
+            'ia4':            self.fit_ia4,
+            'unweighted_ia4': self.fit_unweighted_ia4,
+            'weighted_aaa':   self.fit_weighted_aaa,
+            'pade':           self.fit_pade,
+            'matsubara':      self.fit_matsubara,}
             if method not in DISPATCH:
                 raise ValueError(f"Unknown method {method!r}; choose from {list(DISPATCH)}")
-            loop_fn, self.fit_fn = DISPATCH[method]
-            # though we are not looping anymore over methods, we keep the same structure for printouts etc
+            self.fit_fn = DISPATCH[method]
             with _quiet(self.params['quiet']):
-                self.results[method] = loop_fn(method, self.fit_fn, self.w_ref, self.S_ref, target_tol)
+                self.results[method] = self._loop(method, self.fit_fn, self.w_ref, self.S_ref, target_tol)
             return self.results
 
     
@@ -477,7 +497,12 @@ class TCFConvergence:
             row = []
             for m in ms:
                 v = self.results[m][key]
-                row.append(f"{v:.3e}" if key in ('l2_error','omega_lim') else str(v))
+                if v is None:
+                    row.append("N/A")  # or "None" / "-"
+                elif key in ('l2_error', 'omega_lim'):
+                    row.append(f"{v:.3e}")
+                else:
+                    row.append(v)
             print(f"{label:<12}" + "".join(f"| {v:<14}" for v in row))
         print("=" * (12 + 16 * len(ms)) + "\n")
 
@@ -538,8 +563,8 @@ class TCFConvergence:
 
         np.savez_compressed(os.path.join(output_dir, "convergence_data.npz"), **arrays)
 
-        self.plot(save_path=os.path.join(output_dir, f"tcf_error_vs_W_beta{self.params['beta']:g}.pdf"),
-                  show=show)
+        # self.plot(save_path=os.path.join(output_dir, f"tcf_error_vs_W_beta{self.params['beta']:g}.pdf"),
+        #           show=show)
    
         print(f"Saved convergence outputs to {output_dir}")
         return output_dir
@@ -547,9 +572,11 @@ class TCFConvergence:
     ### Plotting 
     # Linestyles
     TCF_STYLES = {
-        'unweighted_ia4':        dict(color="#b0a72c", ls="-",  marker="x"),
+        'unweighted_ia4':        dict(color="#b0a72c", ls="-",  marker="."),
+        'weighted_aaa':        dict(color="#542cb0", ls="-",  marker="x"),
         'ia4':        dict(color="#2c6fb0", ls="-",  marker="o"),
         'aaa':       dict(color="#c8612a", ls="--", marker="s"),
+        'vpaaa':       dict(color="#2ac8ae", ls=":", marker="p"),
         'pade':      dict(color="#6a8f3a", ls="-.", marker="^"),
         'matsubara': dict(color="#7b4fa0", ls=":",  marker="D"),}
     # Font sizes etc
@@ -581,7 +608,7 @@ class TCFConvergence:
         with plt.rc_context(self.PAPER_RC):
             fig, ax = plt.subplots()
             finals = []
-            for m in ('ia4','unweighted_ia4', 'aaa', 'pade', 'matsubara'):     # dynamics_sim order
+            for m in ('ia4','unweighted_ia4', 'aaa','vpaaa','weighted_aaa', 'pade', 'matsubara'):     # dynamics_sim order
                 r = self.results.get(m)
                 if not r:
                     continue
@@ -641,10 +668,8 @@ class TCFConvergence:
         # Plot fitted result for each executed method
         for m, r in self.results.items():
             lbl = METHOD_LABELS[(self.params['distribution'], m)]
-            st = self.TCF_STYLES.get(m, {})
             ax.plot(self.w_ref, r['S_fit'], label=f"{lbl} (W={r['W']})", 
                      alpha=0.85,)
-                    # lw=1.2, alpha=0.85, **st)
 
         ax.set_xlabel(r"$\omega$")
         ax.set_ylabel(r"$S_\beta(\omega)$")
@@ -664,9 +689,6 @@ class TCFConvergence:
     def automatic_gridspec(self, 
                            spectral_decay_tol=1e-2,
                            omega_lim_scale=1, 
-                           omega_lim_grow_scale=0, 
-                           omega_lim_max_scale=1, 
-                           omega_ref_max_scale=1, 
                            d_omega_lim_scale=0.3, 
                            d_omega_ref_scale=0.1):
         """Calculates grid parameters.
@@ -701,39 +723,75 @@ class TCFConvergence:
         w_thermal = abs(mu) + L / beta # e^{-beta(w-mu)} <= spectral_decay_tol
         ## take the largest of the 3
         w_phys_base = max(w_spec, w_thermal, w_decay)
-
         ### Calculate the min dw to resolve features
         dw_phys_base = min(np.min(np.abs(self.bcf.Jw_pol_pos.imag)), np.pi / beta)
 
         return {
             'omega_lim': w_phys_base * omega_lim_scale,
             'd_omega_lim': dw_phys_base * d_omega_lim_scale,
-            'omega_lim_max': w_phys_base * omega_lim_max_scale,
             'd_omega_ref': dw_phys_base * d_omega_ref_scale,
-            'omega_lim_grow': w_phys_base * omega_lim_grow_scale,
-            'omega_ref_max': w_phys_base * omega_ref_max_scale,
         }
    
 def main():
     """ Test scripy for iA4 vs AAA-based methods of Xu etal and Dan etal"""
     ## general params
     beta=100
-    distribution=['Fermi','Bose'][1]
+    distribution=['Fermi','Bose'][0]
     mu=0
-    methods = ['pade','ia4','aaa']
-    methods = ['unweighted_ia4','ia4','aaa']
-    target_tol        = 1e-3
+    methods = ['unweighted_ia4','ia4','aaa','pade']
+    methods = ['ia4','aaa','vpaaa']
+    # methods = ['vpaaa','aaa']
+    target_tol        = 1e-6
 
     ## setup the J(w) for each distribution (they have different symetries)
     if distribution=='Fermi':
-        Gamma = 2.0  
-        W = 2.0      
-        mu_0 = mu
-        Jw_pos_poles = [mu_0 + 1.j * W]
-        Jw_pos_residues = [-0.5j * Gamma * W]
+        if 1:# normal Lorentzian
+            Gamma = 2.0  
+            W = 2.0      
+            mu_0 = mu
+            Jw_pos_poles = [mu_0 + 1.j * W]
+            Jw_pos_residues = [-0.5j * Gamma * W]
+        else: #do the semicircular Jw
+            ## need to manually insert the w_lim as it goes a bit bonkers
+            import baryrat  
+            W, Gamma, mu = 2.0, 1.0, 0.0
+            w = np.linspace(-3 * W, 3 * W, 4000)
+            J_w = np.where(np.abs(w - mu) <= W, (2 * Gamma / (np.pi * W**2)) * np.sqrt(np.maximum(0, W**2 - (w - mu)**2)), 0.0)
+            # AAA fit across the full domain
+            fit = baryrat.aaa(w, J_w, tol=target_tol)
+            if 1:
+                plt.plot(w, J_w, 'k-', w, fit(w).real, 'r--')
+                plt.legend(['Exact $J(\\omega)$', 'AAA Fit'])
+                plt.show()
+            poles, residues = fit.polres()
+            # 3. Filter upper half-plane poles (Im[z] > 0)
+            upper = np.imag(poles) > 0
+            Jw_pos_poles = np.array(poles[upper])
+            Jw_pos_residues = np.array(residues[upper])
     elif distribution == 'Bose':
-        Jw_pos_poles = [1.j]
-        Jw_pos_residues = [1/2]
+        if 1: #debye
+            Jw_pos_poles = [1.j]
+            Jw_pos_residues = [1/2]
+        else:
+            import baryrat  
+            W, Gamma = 2.0, 1.0
+            w = np.linspace(-3 * W, 3 * W, 4000)
+            J_w = np.where(
+                np.abs(w) <= W,
+                (2 * Gamma / (np.pi * W**2)) * w * np.sqrt(np.maximum(0, W**2 - w**2)),
+                0.0,
+            )
+            # AAA fit across the full domain
+            fit = baryrat.aaa(w, J_w, tol=target_tol)
+            if 1:
+                plt.plot(w, J_w, 'k-', w, fit(w).real, 'r--')
+                plt.legend(['Exact $J(\\omega)$', 'AAA Fit'])
+                plt.show()
+            poles, residues = fit.polres()
+            # 3. Filter lower half-plane poles (Im[z] < 0) so gam = 1j * z has Re[gam] > 0
+            upper = np.imag(poles) > 0
+            Jw_pos_poles = np.array(poles[upper])
+            Jw_pos_residues = np.array(residues[upper])
 
     # setup object for convergence
     conv = TCFConvergence(beta=beta,mu=mu,
@@ -747,8 +805,9 @@ def main():
     # print the final summary table
     conv.print_summary()
     # save all of the results
-    conv.plot_convergence(show=True)
+    conv.plot_convergence(show=True,save_path='out.png')
     conv.plot_Sbeta_fits(save_path=None, show=True)
+    # conv.save_all()
 
 
 if __name__ == '__main__':

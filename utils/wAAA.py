@@ -108,8 +108,9 @@ class WeightedAAA:
 
         eigvals_raw = eigvals(E, B)
 
-        # Filter out "infinite" eigenvalues caused by the empty row in B
-        valid_idx = np.abs(eigvals_raw) < 1e14
+        # Filter out "infinite" eigenvalues caused by the empty row in B (threshold relative to the data scale)
+        scale = max(1.0, np.max(np.abs(self.z_supp), initial=0.0))
+        valid_idx = np.isfinite(eigvals_raw) & (np.abs(eigvals_raw) < 1e14 * scale)
         self._poles = eigvals_raw[valid_idx]
 
         # Calculate Residues: r_k = N(p_k) / D'(p_k)

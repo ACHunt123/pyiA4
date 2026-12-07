@@ -124,7 +124,9 @@ class FermiBCF:
     
     def F(self, w):
         if self.F_pol is None: raise RuntimeError("Fermi pole function not set")
-        return np.sum(self.F_res[:,None] / (w[None,:] - self.F_pol[:,None]), axis=0)+self.F_con
+        w_arr = np.atleast_1d(w)
+        result = np.sum(self.F_res[:,None] / (w_arr[None,:] - self.F_pol[:,None]), axis=0)+self.F_con
+        return result[0] if np.isscalar(w) else result
 
     def plot_J(self, wmin, wmax, npts=1000, show=False):
         w = np.linspace(wmin, wmax, npts)
@@ -195,7 +197,6 @@ class FermiBCF:
         gam_plus=-1j*np.concatenate([self.Jw_pol_pos,self.F_pol_pos+self.mu])
         gam_mnus=np.conj(gam_plus)
         n_Jw=len(self.Jw_pol_pos)
-        Jw_idx = np.arange(n_Jw)
 
         # Find the prefactors [more difficult...]
         kap_plus=np.zeros_like(gam_plus,dtype=complex)
@@ -210,7 +211,8 @@ class FermiBCF:
          
         zeta=-2*self.F_con*np.sum(self.Jw_res_pos+self.Jw_res_pos.conj())
 
-        return {'+':(kap_plus, gam_plus, zeta), '-':(kap_mnus, gam_mnus, zeta)}
+        # C^- carries +tanh (1/(1+e^{-x}) = 1/2 + tanh(x/2)/2), so its delta term has the opposite sign
+        return {'+':(kap_plus, gam_plus, zeta), '-':(kap_mnus, gam_mnus, -zeta)}
     
     def compute_mats_infin_bcf(self, K):
         r"""Compute the fermionic bath correlation functions C^+(t) and C^-(t)
@@ -256,26 +258,118 @@ class FermiBCF:
             k0 = 0.25 * self.beta
         zeta = -2.0 * k0 * np.real(np.sum(self.Jw_res_pos + np.conj(self.Jw_res_pos)))
 
+        # C^- carries +tanh, so its delta term has the opposite sign
+        return {'+':(kap_plus, gam_plus, zeta), '-':(kap_mnus, gam_mnus, -zeta)}
 
-        return {'+':(kap_plus, gam_plus, zeta), '-':(kap_mnus, gam_mnus, zeta)}
-
-    def compute_aaa_bcf_dan2023(self, K, w_max=100.0, n_pts=1001,weight_AAA_fit=False):
+    def compute_iaaa_bcf_dan2023(self, K, w_grid):
         r"""Compute the fermionic bath correlation functions C^+(t) and C^-(t)
-        using Dan et al., 2023 barycentric expansion (Eqs. 18-20).
-        Evaluates d_j using the fitted tilde representations \tilde{f}^s and \tilde{\Delta}.
-
-        I can't seem to understand how they managed to get c0 to 0 though ?!
-
-        The constant doesn't effect any of the contour integrals in their method, and only is important
-        when evaluated residues on the fs. As they use the baryrat rational approximation function, they 
-        will implicitly include it in the evaluation - hence we have too!
-        
+        fitting fs using AAA+variable projection uses the grid supplied by user.
         """
         if self.Jw_pol is None:
             raise RuntimeError("Spectral density not set")
 
         beta, mu = self.beta, self.mu
-        N = n_pts if n_pts % 2 != 0 else n_pts + 1
+        fs_grid = -0.5 * np.tanh(0.5 * beta * (w_grid - mu))
+
+        r_aaa = WeightedAAA(w_grid, fs_grid, rtol=0, mmax=K, weights=None)
+        P_f_all, R_f_all = r_aaa.poles(), r_aaa.residues()
+        # Discard real-axis poles (Im(P) ~ 0) and zero-residue edge artifacts (|R| ~ 0)
+        valid = (
+        np.isfinite(P_f_all) 
+        & np.isfinite(R_f_all)
+        & (np.abs(np.imag(P_f_all)) > 1e-10)  # Removes real-axis oscillating poles
+        & (np.abs(R_f_all) > 1e-12))           # Removes tiny-residue edge artifacts
+        P_f_all, R_f_all = P_f_all[valid], R_f_all[valid]     
+
+        from utils.VarPro4AAA import RealRationalVarPro
+        varpro = RealRationalVarPro(w_grid, fs_grid) #initialize class
+        sigma, omega, k, residual = varpro.fit(P_f_all,R_f_all)
+        # get the new poles and residues back out
+        n = len(sigma)
+        poles = []
+        residues = []
+        for j in range(n):
+            sig = sigma[j]
+            om = omega[j]
+            # Complex conjugate poles (matching pair convention in pair_aaa_poles)
+            p = sig - 1j * om
+            p_conj = sig + 1j * om
+            poles.extend([p, p_conj])
+            # Map basis coefficients back to complex residues (R_j = a_j + i*b_j)
+            # k[1 + 2j] corresponds to 2 * Re(R_j)
+            # k[2 + 2j] corresponds to 2 * Im(R_j)
+            k_real = k[1 + 2*j]
+            k_imag = k[2 + 2*j]
+            a_j = 0.5 * k_real
+            b_j = 0.5 * k_imag
+            R = a_j + 1j * b_j
+            R_conj = a_j - 1j * b_j
+            residues.extend([R, R_conj])
+
+        P_f_all  = np.array(poles, dtype=complex)
+        R_f_all = np.array(residues, dtype=complex)
+        # Constant term: use the one VarPro fitted alongside the poles
+        c0 = k[0]
+        
+
+        #  Extract ALL bath poles & residues for Delta(w) = 2 * J(w) 
+        P_g_plus = self.Jw_pol_pos
+        R_g_plus = 2.0 * self.Jw_res_pos 
+        P_g_mnus = np.conj(P_g_plus)
+        R_g_mnus = np.conj(R_g_plus)
+        P_g_all = np.concatenate([P_g_plus, P_g_mnus])
+        R_g_all = np.concatenate([R_g_plus, R_g_mnus])
+
+        # Fitted helper functions \tilde{f}^s(z) and \tilde{\Delta}(z) (Eqs. 18a,b)
+        def f_s_tilde(z):
+            z_arr = np.atleast_1d(z)
+            vals = np.sum(R_f_all[:, None] / (z_arr[None, :] - P_f_all[:, None]), axis=0) + c0 #important!!
+            return vals[0] if np.isscalar(z) else vals
+        def Delta_tilde(z):
+            z_arr = np.atleast_1d(z)
+            vals = np.sum(R_g_all[:, None] / (z_arr[None, :] - P_g_all[:, None]), axis=0)
+            return vals[0] if np.isscalar(z) else vals
+
+        if DEBUG:
+            #plot the fit of the Fermi function
+            import matplotlib.pyplot as plt
+            plt.scatter(w_grid ,fs_grid,label='exact')
+            plt.scatter(w_grid ,f_s_tilde(w_grid),label=f'AAA, K={K}')
+            plt.legend()
+            plt.show()
+
+        # Partition Fermi poles into UHP (sigma = +) and LHP (sigma = -)
+        is_uhp = np.imag(P_f_all) > 0
+        is_lhp = np.imag(P_f_all) < 0
+        P_f_plus, R_f_plus = P_f_all[is_uhp], R_f_all[is_uhp]
+        P_f_mnus, R_f_mnus = P_f_all[is_lhp], R_f_all[is_lhp]
+
+        #  Construct C^+ branch (sigma = +1) via Eq. (20a,b)
+        nu_g_plus = -1j * P_g_plus
+        d_g_plus  = 1j * R_g_plus * (0.5 + f_s_tilde(P_g_plus)) #they use the rational approximant directly (thus including c0)
+        nu_f_plus = -1j * P_f_plus
+        d_f_plus  = 1j * R_f_plus * Delta_tilde(P_f_plus)
+        gam_plus = np.concatenate([nu_g_plus, nu_f_plus])
+        kap_plus = np.concatenate([d_g_plus, d_f_plus])
+
+        # Construct C^- branch (sigma = -1) via Eq. (20a,b)
+        nu_g_mnus = 1j * P_g_mnus
+        d_g_mnus  = 1j * R_g_mnus * (-0.5 + f_s_tilde(P_g_mnus))
+        nu_f_mnus = 1j * P_f_mnus
+        d_f_mnus  = 1j * R_f_mnus * Delta_tilde(P_f_mnus)
+        gam_mnus = np.concatenate([nu_g_mnus, nu_f_mnus])
+        kap_mnus = np.concatenate([d_g_mnus, d_f_mnus])
+
+        return {'+': (kap_plus, gam_plus, 0.0), '-': (kap_mnus, gam_mnus, 0.0)}
+
+    def compute_aaa_bcf_dan2023(self, K, w_max=100.0, n_pts=1001,weight_AAA_fit=False):
+        r"""Compute the fermionic bath correlation functions C^+(t) and C^-(t)
+        using Dan et al., 2023 barycentric expansion of fs(w)
+        """
+        if self.Jw_pol is None:
+            raise RuntimeError("Spectral density not set")
+
+        beta, mu = self.beta, self.mu
 
         # ## Build symmetric equally-spaced grid
         # half_N = (N - 1) // 2

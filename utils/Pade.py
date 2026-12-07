@@ -1,6 +1,5 @@
 
 import numpy as np
-import sys
 
 
 # PADE decomposition from the Hu et al. papaer
@@ -11,12 +10,12 @@ import sys
 # = 1/2 coth(x/2)
 
 def padeNoN(N,beta=1):
-    if N==0: return np.array([]), np.array([]), 0, 0
     '''
     Get the coefficients for the Pade decomposition of the coth function
     mode = '[N/N]' or '[N-1/N]' for different types of Pade decomposition
     N = number of poles
     '''    
+    if N==0: return np.array([np.nan]), np.array([beta/12]) # constant term only: Rg(0)=beta/12
     def b(n): return 2*n+1      #(4b)
     def delta(i,j): return 1 if i == j else 0
     Lambda = np.zeros((2*N+1,2*N+1))
@@ -55,12 +54,12 @@ def padeNoN(N,beta=1):
 
 
 def padeNm1oN(N,beta=1):
-    if N==0: return np.array([]), np.array([]), 0, 0
     '''
     Get the coefficients for the Pade decomposition of the coth function
     mode = '[N/N]' or '[N-1/N]' for different types of Pade decomposition
     N = number of poles
     '''
+    if N==0: return np.array([np.nan]), np.array([0.])
     # M=2*N                       #(4c)
     def b(n): return 2*n+1      #(4b)
     def delta(i,j): return 1 if i == j else 0
@@ -100,7 +99,6 @@ def padeNm1oN(N,beta=1):
 
 if __name__ == '__main__':
     import matplotlib.pyplot as plt
-    import sys
 
     N = 5
     beta=13

@@ -2,6 +2,7 @@ __title__ = 'Bose_BCF'
 __author__ = 'A. C. Hunt'
 __maintainer__ = 'A. C. Hunt'
 
+import warnings
 import numpy as np
 import matplotlib.pyplot as plt
 
@@ -49,7 +50,13 @@ class BoseBCF:
         self.Jw_res_pos = np.asarray(pos_residues)
         self.Jw_res_neg =  np.conj(self.Jw_res_pos)
         self.Jw_res =  np.concatenate([self.Jw_res_pos,self.Jw_res_neg])
-        
+
+        # compute_bcf/compute_mats_infin_bcf assume J(-w) = -J(w), i.e. every pole p is
+        # supplied together with -p^* (purely imaginary poles satisfy this on their own)
+        w_chk = np.linspace(0.1, 10, 7) * max(1.0, np.max(np.abs(self.Jw_pol_pos)))
+        if not np.allclose(self.J(-w_chk), -self.J(w_chk), rtol=1e-6, atol=1e-12):
+            warnings.warn("J(w) is not odd: supply each pole p together with -p^* for the Bose BCF")
+
     def set_Rg_lorentzian_form(self,eta,k):
         """
         Define the pole-residue representation of the radius of gyration R_g(ω).
@@ -114,8 +121,10 @@ class BoseBCF:
         return result[0] if np.isscalar(w) else result
     
     def Rg(self, w):
-        if self.Rg_pol is None: raise RuntimeError("Spectral density not set")
-        return np.sum(self.Rg_res[:,None] / (w[None,:] - self.Rg_pol[:,None]), axis=0)+self.Rg_con
+        if self.Rg_pol is None: raise RuntimeError("Rg decomposition not set")
+        w_arr = np.atleast_1d(w)
+        result = np.sum(self.Rg_res[:,None] / (w_arr[None,:] - self.Rg_pol[:,None]), axis=0)+self.Rg_con
+        return result[0] if np.isscalar(w) else result
 
     def plot_J(self, wmin, wmax, npts=1000, show=False):
         w = np.linspace(wmin, wmax, npts)
@@ -231,7 +240,7 @@ class BoseBCF:
         # done by calculation of area under the Re[C(t)] then removing the exponentials
         total_area = np.sum(-2*self.Jw_res_pos/self.Jw_pol_pos**2)/self.beta
         area = total_area - np.sum(kap/gam)
-        zeta=area*2  # as the delta function covers + and - and we calculate only area of +ve t
+        zeta=np.real(area*2)  # as the delta function covers + and - and we calculate only area of +ve t
 
         # add on the imaginary stuff
         kap[Jw_idx] -=  1.j*self.Jw_res_pos

@@ -51,7 +51,9 @@ class iA4Decomposition():
             Defaults to 4.
         w_max : float, optional
             Maximum frequency used to construct the support grid.
-            Defaults to 200/beta [such that beta w_max/2 = 100]
+            Bose: support is w in [0, w_max] (fitted in w^2, as Rg and w J(w) are even).
+            Fermi: support is x = w - mu for w in [-w_max, w_max] (both sides of mu, fitted in x).
+            Defaults to 500/beta [such that beta w_max/2 = 250]
         N_support : int, optional
             Number of support points used in the rational approximation.
             Defaults to 10000.
@@ -94,7 +96,12 @@ class iA4Decomposition():
         """
         if not hasattr(self, "_support"):
             self._log("computing support")
-            self._support = np.linspace(0,self.w_max,self.N_support,dtype=np.complex128)
+            if self.distribution=='Fermi':
+                # x = w - mu over the full window w in [-w_max, w_max]: the weight J(mu+x) differs
+                # either side of mu, so both signs of x are needed
+                self._support = np.linspace(-self.w_max,self.w_max,self.N_support,dtype=np.complex128) - self.mu
+            else:
+                self._support = np.linspace(0,self.w_max,self.N_support,dtype=np.complex128)
         return self._support
 
     @property 
@@ -170,7 +177,7 @@ class iA4Decomposition():
             Residues of the A4 approximant, with k_0 being the constant term in the expansion
         """
 
-        if not hasattr(self, "_iA4Complete"):
+        if not hasattr(self, "_iA4Complete") or doplot: # recompute if a plot is requested
             self._log('computing iA4 decomposition')
             # Load in fitting data
             if self.distribution=='Bose':
@@ -190,12 +197,24 @@ class iA4Decomposition():
                                             
             # Compute residues and poles (complex)
             support = self.support+ 0j    
-            r=WeightedAAA(support**2, self.Fx, mmax=self.K+1,rtol=0,weights=self.weights)
-            self.pol,self.res,original_fit=r.poles(),r.residues(),r(support**2)
+            if self.distribution=='Fermi':
+                # fit in x (support has both signs, so x^2 would repeat points): K pole pairs +-i eta
+                r=WeightedAAA(support, self.Fx, mmax=2*self.K+1,rtol=0,weights=self.weights)
+                self.pol,self.res,original_fit=r.poles(),r.residues(),r(support)
+                # map the UHP poles (one per +-i eta pair) onto the x^2 plane; drop Im(p^2), whose sign
+                # just follows the tiny Re(p) and would trip the conjugate-pair filter below
+                pol_z = np.real(self.pol[np.imag(self.pol) > 0]**2) + 0j
+            else:
+                r=WeightedAAA(support**2, self.Fx, mmax=self.K+1,rtol=0,weights=self.weights)
+                self.pol,self.res,original_fit=r.poles(),r.residues(),r(support**2)
+                pol_z = self.pol
 
-            # Project onto the correct poles
-            mask = np.real(self.pol) < -1e-50
-            pol_pos = self.pol[mask]
+            # Project onto the correct poles (in the x^2 plane)
+            # keep poles with Re<0, taking only one of each complex-conjugate pair (else eta_n is duplicated)
+            mask = (np.real(pol_z) < -1e-50) & (np.imag(pol_z) > -1e-8*np.abs(pol_z))
+            pol_pos = pol_z[mask]
+            if len(pol_pos) < self.K:
+                self._log(f'Warning: only {len(pol_pos)} of {self.K} AAA poles usable (rest off the negative real axis)')
             eta_n = np.sqrt(-np.real(pol_pos))
 
             ### Do weighted least-squares projection (normal A4, but with weighting)
@@ -204,12 +223,12 @@ class iA4Decomposition():
             phi[:, 0] = 1
             for j in range(len(pol_pos)):
                 phi[:, j+1] = 1 / (support**2 + eta_n[j]**2)
-            sqrt_w = np.sqrt(self.weights)
-            # Scale phi and self.Fx by sqrt(weights)
-            phi_weighted = phi * sqrt_w[:, np.newaxis]
-            Fx_weighted = self.Fx * sqrt_w
+            # Scale phi and self.Fx by the weights, so lstsq minimises sum |W (fit - Fx)|^2: the
+            # same objective as the weighted AAA, the weighted VarPro and error_A4/error_iA4 below
+            phi_weighted = phi * self.weights[:, np.newaxis]
+            Fx_weighted = self.Fx * self.weights
             # Project the weighted error onto the weighted basis functions
-            k_n, residuals, rank, s = np.linalg.lstsq(phi_weighted, Fx_weighted, rcond=None)
+            k_n = np.linalg.lstsq(phi_weighted, Fx_weighted, rcond=None)[0]
 
             # Make sure k_n and eta_n are real
             self.k_n = np.real(k_n)
@@ -282,7 +301,7 @@ class iA4Decomposition():
             support=self.support, 
             Jw=self.J_func(self.support), 
             Fx=self.Fx,
-            W=self.support*self.J_func(self.support)
+            W=self.weights
     )
 
     
