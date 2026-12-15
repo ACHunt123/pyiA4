@@ -32,7 +32,7 @@ $$
 These are both approximated in the form:
 
 $$
-f(\omega) = k_0 + \sum_{n=1}^K \frac{k_n}{\omega^2 + \eta_n^2}
+K(\omega) = k_0 + \sum_{n=1}^N \frac{k_n}{\omega^2 + \eta_n^2}
 $$
 
 where the coefficients $(k_n, \eta_n)$ are obtained via rational approximation.
@@ -74,7 +74,7 @@ from PyiA4 import iA4Decomposition
 # fermionic J(w) >= 0 for all w (not odd like a bosonic J): here a Lorentzian band centred at w = 0.
 # mu enters only the Fermi function, not J.
 J = lambda w: 1.0 / (w**2 + 1.0)
-iA4 = iA4Decomposition(beta=1000, J_func=J, K=7, mu=0.0, distribution='Fermi')
+iA4 = iA4Decomposition(beta=1000, J_func=J, N=7, mu=0.0, distribution='Fermi')
 eta_n, k_n = iA4.compute(doplot=True)
 ```
 

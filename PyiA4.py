@@ -31,12 +31,12 @@ class iA4Decomposition():
     This class decomposes the two functions in form F_x(\\omega)
     .. math::
 
-        F_x(\\omega) = k_0 + \\sum_{n=1}^K \\frac{k_n}{\\omega^2 + \\eta_n^2}
+        F_x(\\omega) = k_0 + \\sum_{n=1}^N \\frac{k_n}{\\omega^2 + \\eta_n^2}
 
     where :math:`k_n` and :math:`\\eta_n` are the iA4 coefficients.
 
     """
-    def __init__(self,beta, J_func, K=4,mu=0,w_max=None,N_support=10000,distribution='Bose',quiet=True,weight_fit=True):
+    def __init__(self,beta, J_func, N=4,mu=0,w_max=None,N_support=10000,distribution='Bose',quiet=True,weight_fit=True,K=None):
         """
         Initialize an iA4 spectral decomposition.
 
@@ -46,8 +46,8 @@ class iA4Decomposition():
             Inverse temperature :math:`\\beta = 1/(k_B T)`.
         J_func    : function
             Spectral density function
-        K : int, optional
-            Number of exponentials retained in the A4 decomposition.
+        N : int, optional
+            Number of poles (pairs +-i eta_n) retained in the iA4 decomposition.
             Defaults to 4.
         w_max : float, optional
             Maximum frequency used to construct the support grid.
@@ -66,7 +66,7 @@ class iA4Decomposition():
         # inputs
         self.beta=beta
         self.J_func=J_func
-        self.K=K
+        self.N = N if K is None else K   # K: old name for N, still accepted
         self.mu=mu
         # fitting parameters
         self.w_max = 500/(beta) if w_max == None else w_max
@@ -198,14 +198,14 @@ class iA4Decomposition():
             # Compute residues and poles (complex)
             support = self.support+ 0j    
             if self.distribution=='Fermi':
-                # fit in x (support has both signs, so x^2 would repeat points): K pole pairs +-i eta
-                r=WeightedAAA(support, self.Fx, mmax=2*self.K+1,rtol=0,weights=self.weights)
+                # fit in x (support has both signs, so x^2 would repeat points): N pole pairs +-i eta
+                r=WeightedAAA(support, self.Fx, mmax=2*self.N+1,rtol=0,weights=self.weights)
                 self.pol,self.res,original_fit=r.poles(),r.residues(),r(support)
                 # map the UHP poles (one per +-i eta pair) onto the x^2 plane; drop Im(p^2), whose sign
                 # just follows the tiny Re(p) and would trip the conjugate-pair filter below
                 pol_z = np.real(self.pol[np.imag(self.pol) > 0]**2) + 0j
             else:
-                r=WeightedAAA(support**2, self.Fx, mmax=self.K+1,rtol=0,weights=self.weights)
+                r=WeightedAAA(support**2, self.Fx, mmax=self.N+1,rtol=0,weights=self.weights)
                 self.pol,self.res,original_fit=r.poles(),r.residues(),r(support**2)
                 pol_z = self.pol
 
@@ -213,8 +213,8 @@ class iA4Decomposition():
             # keep poles with Re<0, taking only one of each complex-conjugate pair (else eta_n is duplicated)
             mask = (np.real(pol_z) < -1e-50) & (np.imag(pol_z) > -1e-8*np.abs(pol_z))
             pol_pos = pol_z[mask]
-            if len(pol_pos) < self.K:
-                self._log(f'Warning: only {len(pol_pos)} of {self.K} AAA poles usable (rest off the negative real axis)')
+            if len(pol_pos) < self.N:
+                self._log(f'Warning: only {len(pol_pos)} of {self.N} AAA poles usable (rest off the negative real axis)')
             eta_n = np.sqrt(-np.real(pol_pos))
 
             ### Do weighted least-squares projection (normal A4, but with weighting)
@@ -275,7 +275,7 @@ class iA4Decomposition():
 
     def printparams(self):
         ''' builds string of parameters used in the decomposition'''
-        self._PARAMETERS = ("beta", "K", "w_max", "N_support", "distribution")
+        self._PARAMETERS = ("beta", "N", "w_max", "N_support", "distribution")
         return  "\n".join(f"{name} = {getattr(self, name)}" for name in self._PARAMETERS if hasattr(self, name))
 
 
@@ -313,6 +313,6 @@ if __name__=='__main__':
         """Drude-Lorentz spectral density: J(w) = 2 * lambda * (gamma * w) / (w^2 + gamma^2)."""
         return 2.0 * lam * (gam * omega) / (omega**2 + gam**2)
 
-    A4decomp=iA4Decomposition(beta=1000,J_func=j_drude,K=4,distribution='Bose',N_support=10000,quiet=False)
+    A4decomp=iA4Decomposition(beta=1000,J_func=j_drude,N=4,distribution='Bose',N_support=10000,quiet=False)
     A4decomp.compute(doplot=True)
     A4decomp.writetofile(outpath='data')

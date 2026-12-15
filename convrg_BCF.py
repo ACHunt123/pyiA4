@@ -256,16 +256,16 @@ class TCFConvergence:
     
             return C_ks, gam_ks, zeta, W, N, Fermi_Dict
 
-    def fit_ia4(self, K, omega_lim, weight_fit=True):
-        """ ia4 fitting of BCF, implemented for both Bosons and Fermions"""
+    def fit_ia4(self, N, omega_lim, weight_fit=True):
+        """ ia4 fitting of BCF with N poles, implemented for both Bosons and Fermions"""
         p = self.params
         dist = p['distribution']
-        N = self._n_support(omega_lim)
+        N_sup = self._n_support(omega_lim)
 
         # Compute iA4 decomposition ONCE
         a4 = iA4Decomposition(beta=p['beta'], mu=p['mu'], 
-            J_func=self.bcf.J, K=K,w_max=omega_lim, 
-            N_support=N if dist=='Fermi' else N // 2 + 1,distribution=dist,quiet=p['A4quiet'],weight_fit=weight_fit)
+            J_func=self.bcf.J, N=N,w_max=omega_lim, 
+            N_support=N_sup if dist=='Fermi' else N_sup // 2 + 1,distribution=dist,quiet=p['A4quiet'],weight_fit=weight_fit)
         eta_n, k_n = a4.compute(doplot=False)
 
         if dist == 'Bose':
@@ -281,12 +281,12 @@ class TCFConvergence:
         else:
             raise ValueError(f"Unsupported distribution {dist!r}; choose 'Bose' or 'Fermi'")
 
-        return C_ks, gam_ks, zeta, W, N, Fermi_Dict
+        return C_ks, gam_ks, zeta, W, N_sup, Fermi_Dict
 
-    def fit_unweighted_ia4(self, K, omega_lim):
+    def fit_unweighted_ia4(self, N, omega_lim):
             """ ia4 fitting of BCF, implemented for both Bosons and Fermions
             with the Weight function set to 1"""
-            return self.fit_ia4(K, omega_lim, weight_fit=False)
+            return self.fit_ia4(N, omega_lim, weight_fit=False)
 
     def fit_pade(self, N_pade, omega_lim=None):
         """ Pade fitting of BCF, implemented for only Bosons"""

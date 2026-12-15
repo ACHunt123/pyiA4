@@ -534,9 +534,9 @@ if __name__ == '__main__':
     Jw_pos_residues = [-0.5j * Gamma * W]
     bcf.set_Jw(Jw_pos_poles, Jw_pos_residues)
 
-    #get the iA4 F (with K pole A4 decomposition)
+    #get the iA4 F (with N = K pole iA4 decomposition)
     from PyiA4 import iA4Decomposition
-    A4decomp = iA4Decomposition(beta,K=K,J_func=bcf.J,distribution='Fermi',w_max=200) # Initialize A4 decompostion
+    A4decomp = iA4Decomposition(beta,N=K,J_func=bcf.J,distribution='Fermi',w_max=200) # Initialize A4 decompostion
     eta, k = A4decomp.compute(doplot=False)
     bcf.set_F_lorentzian_form(eta,k)
 
@@ -559,7 +559,7 @@ if __name__ == '__main__':
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.5))
     # Real Part
     ax1.plot(t, np.real(c_exact), 'k-', lw=2.5, label='Exact Grid')
-    ax1.plot(t, np.real(c_pole), 'r--', lw=1.5, label=f'iA4 (K={K})')
+    ax1.plot(t, np.real(c_pole), 'r--', lw=1.5, label=f'iA4 (N={K})')
     ax1.plot(t, np.real(c_mats), 'b:', lw=1.5, label=f'Matsubara (K={K})')
     ax1.set_xlabel('Time $t$')
     ax1.set_ylabel(r'$\mathrm{Re}[C(t)]$')
@@ -568,7 +568,7 @@ if __name__ == '__main__':
     ax1.grid(True, alpha=0.3)
     # Imaginary Part
     ax2.plot(t, np.imag(c_exact), 'k-', lw=2.5, label='Exact Grid')
-    ax2.plot(t, np.imag(c_pole), 'r--', lw=1.5, label=f'iA4 (K={K})')
+    ax2.plot(t, np.imag(c_pole), 'r--', lw=1.5, label=f'iA4 (N={K})')
     ax2.plot(t, np.imag(c_mats), 'b:', lw=1.5, label=f'Matsubara (K={K})')
     ax2.set_xlabel('Time $t$')
     ax2.set_ylabel(r'$\mathrm{Im}[C(t)]$')
