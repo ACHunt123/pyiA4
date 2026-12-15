@@ -9,12 +9,20 @@ projection), Padé and Matsubara for comparison. Units: ħ = 1.
 The central objects decomposed (assuming units where $\hbar=1$) are:
 
 ### Bose function
-Via the ring-polymer radius of gyration:
+Via the ring-polymer radius of gyration, which is related to the Bose function $n(\omega) = 1/(e^{\beta\omega}-1)$ by
+
+$$\mathcal{R}^2(\omega) = \frac{1 + 2n(\omega)}{2\omega} - \frac{1}{\beta\omega^2},$$
+
+giving
 
 $$\mathcal{R}^2(\omega) = \frac{1}{2\omega} \left[ \coth \left( \frac{\beta\omega}{2} \right) - \frac{2}{\beta\omega} \right]$$
 
 ### Fermi function
-Via the 'Fermi pole function':
+Via the 'Fermi pole function', which is related to the Fermi function $f(\omega) = 1/(e^{\beta\omega}+1)$ by
+
+$$\mathcal{F}(\omega) = \frac{1 - 2f(\omega)}{2\omega},$$
+
+giving
 
 $$
 \mathcal{F}(\omega) = \frac{1}{2\omega}
