@@ -4,6 +4,31 @@ Python code for decomposing Bose and Fermi bath correlation functions (BCFs) int
 exponentials for HEOM, using the improved A4 (iA4) method, with AAA, VP-AAA (AAA + variable
 projection), Padé and Matsubara for comparison. Units: ħ = 1.
 
+## Overview
+
+The central objects decomposed (assuming units where $\hbar=1$) are:
+
+### Bose function
+Via the ring-polymer radius of gyration:
+
+$$\mathcal{R}^2(\omega) = \frac{1}{2\omega} \left[ \coth \left( \frac{\beta\omega}{2} \right) - \frac{2}{\beta\omega} \right]$$
+
+### Fermi function
+Via the 'Fermi pole function':
+
+$$
+\mathcal{F}(\omega) = \frac{1}{2\omega}
+\tanh\left(\frac{\beta\omega}{2}\right)
+$$
+
+These are both approximated in the form:
+
+$$
+f(\omega) = k_0 + \sum_{n=1}^K \frac{k_n}{\omega^2 + \eta_n^2}
+$$
+
+where the coefficients $(k_n, \eta_n)$ are obtained via rational approximation.
+
 ## Files
 
 ```text
