@@ -38,7 +38,8 @@ To get only the iA4 decomposition of the thermal function:
 ```python
 from PyiA4 import iA4Decomposition
 
-# fermionic J(w) is even about mu: here a Lorentzian, Gamma W^2 / ((w - mu)^2 + W^2)
+# fermionic J(w) >= 0 for all w (not odd like a bosonic J): here a Lorentzian band centred at w = 0.
+# mu enters only the Fermi function, not J.
 J = lambda w: 1.0 / (w**2 + 1.0)
 iA4 = iA4Decomposition(beta=1000, J_func=J, K=7, mu=0.0, distribution='Fermi')
 eta_n, k_n = iA4.compute(doplot=True)
