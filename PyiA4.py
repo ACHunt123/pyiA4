@@ -52,7 +52,8 @@ class iA4Decomposition():
         w_max : float, optional
             Maximum frequency used to construct the support grid.
             Bose: support is w in [0, w_max] (fitted in w^2, as Rg and w J(w) are even).
-            Fermi: support is x = w - mu for w in [-w_max, w_max] (both sides of mu, fitted in x).
+            Fermi, J symmetric about mu: x = w - mu in [0, w_max], fitted in x^2, with N_support//2+1 points.
+            Fermi otherwise: support is x = w - mu for w in [-w_max, w_max] (both sides of mu, fitted in x).
             Defaults to 500/beta [such that beta w_max/2 = 250]
         N_support : int, optional
             Number of support points used in the rational approximation.
@@ -82,6 +83,18 @@ class iA4Decomposition():
             print(*args, **kwargs)
 
     @property
+    def fit_in_w2(self):
+        """
+        True if the fit is done in x^2 (x = w - mu) on [0, w_max]: always for Bose, and for Fermi when
+        J(mu+x) = J(mu-x), so that the weight |x J(mu+x)| is symmetric in x. Otherwise the fit is done in x.
+        """
+        if self.distribution!='Fermi':
+            return True
+        x = np.linspace(0,self.w_max,1001)
+        Jp, Jm = self.J_func(self.mu+x), self.J_func(self.mu-x)
+        return bool(np.allclose(Jp,Jm,rtol=1e-8,atol=1e-12*np.max(np.abs(Jp))))
+
+    @property
     def support(self):
         """
         Frequency support grid used for the AAA decomposition.
@@ -96,7 +109,10 @@ class iA4Decomposition():
         """
         if not hasattr(self, "_support"):
             self._log("computing support")
-            if self.distribution=='Fermi':
+            if self.distribution=='Fermi' and self.fit_in_w2:
+                # symmetric weight: half grid with the same spacing as the two-sided one
+                self._support = np.linspace(0,self.w_max,self.N_support//2+1,dtype=np.complex128)
+            elif self.distribution=='Fermi':
                 # x = w - mu over the full window w in [-w_max, w_max]: the weight J(mu+x) differs
                 # either side of mu, so both signs of x are needed
                 self._support = np.linspace(-self.w_max,self.w_max,self.N_support,dtype=np.complex128) - self.mu
@@ -197,7 +213,7 @@ class iA4Decomposition():
                                             
             # Compute residues and poles (complex)
             support = self.support+ 0j    
-            if self.distribution=='Fermi':
+            if not self.fit_in_w2:
                 # fit in x (support has both signs, so x^2 would repeat points): N pole pairs +-i eta
                 r=WeightedAAA(support, self.Fx, mmax=2*self.N+1,rtol=0,weights=self.weights)
                 self.pol,self.res,original_fit=r.poles(),r.residues(),r(support)
